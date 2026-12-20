@@ -24,6 +24,18 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 2
+    # These majors cannot install yet, so a pull request for them can never pass:
+    # - eslint 10 (and @eslint/js 10, which pairs with it): eslint-plugin-jsx-a11y
+    #   accepts eslint up to 9 only. Remove both entries when it accepts eslint 10.
+    # - typescript 7: typescript-eslint accepts typescript below 6.1 only. Remove
+    #   this entry when typescript-eslint accepts typescript 7.
+    ignore:
+      - dependency-name: eslint
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@eslint/js"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
     groups:
       npm:
         patterns:

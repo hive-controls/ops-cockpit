@@ -10,9 +10,19 @@ on:
 permissions:
   contents: read
 
+# One run per change. A new push to a pull request cancels the run it replaces.
+# A label other than cross-os starts a run whose jobs are all skipped (see the
+# `if` on each job); it gets its own group so it cannot cancel the real run.
+# Runs on main, on tags and started by hand are never cancelled: each has its own
+# group, named by the run id.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'cross-os') && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'cross-os') }}
+
 jobs:
   test-linux:
     name: Test (ubuntu-latest + cross-compile)
+    if: github.event.action != 'labeled' || github.event.label.name == 'cross-os'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -128,6 +138,7 @@ jobs:
   # their own UI build and two browsers, and are the longest part of a run.
   browser:
     name: Browser tests (Chromium, WebKit)
+    if: github.event.action != 'labeled' || github.event.label.name == 'cross-os'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -161,7 +172,7 @@ jobs:
 
   cross-os-test:
     name: Native (${{ matrix.os }})
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'cross-os')
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (contains(github.event.pull_request.labels.*.name, 'cross-os') && (github.event.action != 'labeled' || github.event.label.name == 'cross-os'))
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -234,6 +245,7 @@ jobs:
   # version go.mod names (the one CI and the release build use).
   govulncheck:
     name: Vulnerability check (govulncheck)
+    if: github.event.action != 'labeled' || github.event.label.name == 'cross-os'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -252,6 +264,7 @@ jobs:
 
   release-check:
     name: GoReleaser Config Check
+    if: github.event.action != 'labeled' || github.event.label.name == 'cross-os'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
