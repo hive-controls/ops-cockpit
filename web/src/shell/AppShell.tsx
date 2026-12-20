@@ -3,7 +3,8 @@ import { Link, useLocation } from "wouter";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { signOut } from "../api/session";
 import { isFullMeta, metaKey } from "../api/meta";
-import { CapabilityMemory, type Meta } from "../generated/cockpitapi";
+import { CapabilityApprovals, CapabilityMemory, type Meta } from "../generated/cockpitapi";
+import { usePendingApprovals, useRereadAtLifeEnd } from "../api/approvals";
 import { Glyph } from "../components/Icon";
 import { IconSprite } from "../components/Icon";
 import { StatusBanner } from "../components/StatusBanner";
@@ -33,6 +34,12 @@ export function AppShell({ meta, loadedVersion, children }: { meta: Meta; loaded
   // The one number every sticky offset below the header derives from (--shell-head).
   useCssHeight("--shell-head", () => headerRef.current, () => [headerRef.current]);
   const memoryOffered = (meta.capabilities ?? []).includes(CapabilityMemory);
+  // The Approvals dot (never a count): the pending list, refetched on an `approvals` wake, on stream resume, and when the
+  // earliest pending request runs out of time (no wake arrives for that). Not read at all without the capability.
+  const approvalsOffered = (meta.capabilities ?? []).includes(CapabilityApprovals);
+  const pendingApprovals = usePendingApprovals(approvalsOffered);
+  useRereadAtLifeEnd(approvalsOffered ? pendingApprovals.data : undefined);
+  const approvalsWaiting = approvalsOffered && (pendingApprovals.data?.length ?? 0) > 0;
 
   // <title> carries the mode (SH-4).
   useEffect(() => {
@@ -145,6 +152,12 @@ export function AppShell({ meta, loadedVersion, children }: { meta: Meta; loaded
                 <Link href={n.path} aria-current={current ? "page" : undefined} className="nav__link">
                   <Glyph name={n.glyph} />
                   <span>{n.label}</span>
+                  {n.id === "approvals" && approvalsWaiting ? (
+                    <>
+                      <span className="nav__dot" aria-hidden="true" />
+                      <span className="visually-hidden">, requests waiting</span>
+                    </>
+                  ) : null}
                 </Link>
               </li>
             );

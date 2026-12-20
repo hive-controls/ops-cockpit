@@ -5,7 +5,7 @@ import { LiveRegionProvider } from "./components/LiveRegion";
 import { LoadingState } from "./components/states";
 import { NotOfferedState } from "./components/states";
 import { bootView, isFullMeta, useMeta, hasCapability } from "./api/meta";
-import { CapabilityBus, CapabilityFleetNodes, CapabilityMemory, CapabilityMemorySearchFTS, CapabilityRooms, CapabilityRoomsAlias, CapabilityRoomsAll, CapabilityRoomsDiscussion, CapabilityRoomsInvites, CapabilityRoomsOwner, CapabilityStreamTyped, type Meta } from "./generated/cockpitapi";
+import { CapabilityApprovals, CapabilityBus, CapabilityFleetNodes, CapabilityMemory, CapabilityMemorySearchFTS, CapabilityRooms, CapabilityRoomsAlias, CapabilityRoomsAll, CapabilityRoomsDiscussion, CapabilityRoomsInvites, CapabilityRoomsOwner, CapabilityStreamTyped, type Meta } from "./generated/cockpitapi";
 import { onUnauthenticated } from "./api/http";
 import { markExpired } from "./api/authGate";
 import { LiveProvider, type CreateEventSource } from "./live/LiveProvider";
@@ -22,6 +22,9 @@ import { NotFound } from "./views/NotFound";
 // Rooms is a route of its own: the transcript, composer and owner controls load when the owner opens it, so the
 // initial route stays within its size budget (UI spec section 13).
 const RoomsView = lazy(() => import("./views/RoomsView").then((m) => ({ default: m.RoomsView })));
+// Approvals and its enrolment page load the same way, and exist only when /v1/meta lists the capability.
+const ApprovalsView = lazy(() => import("./views/ApprovalsView").then((m) => ({ default: m.ApprovalsView })));
+const EnrolView = lazy(() => import("./views/EnrolView").then((m) => ({ default: m.EnrolView })));
 
 function MetaFailed({ onRetry }: { onRetry: () => void }) {
   return (
@@ -50,6 +53,8 @@ function Routes({ meta }: { meta: Meta }) {
   const roomsAll = roomsOwner && hasCapability(meta, CapabilityRoomsAll);
   const roomsAlias = hasCapability(meta, CapabilityRoomsAlias);
   const roomsDiscussion = hasCapability(meta, CapabilityRoomsDiscussion);
+  // Phone approval: no route, no nav item and no request unless the server lists the capability (the app is then unchanged).
+  const approvals = hasCapability(meta, CapabilityApprovals);
   const [location] = useLocation();
   const landing = defaultRoute(meta.capabilities);
   return (
@@ -77,6 +82,22 @@ function Routes({ meta }: { meta: Meta }) {
           )
         }
       </Route>
+      {approvals ? (
+        <Route path="/approvals/enrol/:id">
+          {(p) => (
+            <Suspense fallback={<LoadingState what="the enrolment page" />}>
+              <EnrolView id={decodeURIComponent(p.id)} />
+            </Suspense>
+          )}
+        </Route>
+      ) : null}
+      {approvals ? (
+        <Route path="/approvals">
+          <Suspense fallback={<LoadingState what="approvals" />}>
+            <ApprovalsView fleetOffered={fleet} />
+          </Suspense>
+        </Route>
+      ) : null}
       <Route>{location ? <NotFound /> : null}</Route>
     </Switch>
   );

@@ -45,6 +45,10 @@ var rootTypes = []reflect.Type{
 	reflect.TypeFor[cockpitapi.RoomRequestListResponse](),
 	reflect.TypeFor[cockpitapi.RoomOwnerRequest](),
 	reflect.TypeFor[cockpitapi.RoomOwnerResponse](),
+	reflect.TypeFor[cockpitapi.ApprovalListResponse](),
+	reflect.TypeFor[cockpitapi.ApprovalAssertion](),
+	reflect.TypeFor[cockpitapi.ApprovalDenyRequest](),
+	reflect.TypeFor[cockpitapi.Enrolment](),
 }
 
 const contractPkg = "github.com/hive-controls/ops-kit/cockpitapi"
