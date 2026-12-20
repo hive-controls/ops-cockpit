@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 	"slices"
@@ -30,7 +31,8 @@ import (
 // (409). A closed room takes nothing more: every action that would change it is 409,
 // except close itself and dismiss (which only clears what waits on the owner), and
 // show_invite and revoke_invite (closing revoked its invites already). The actions
-// of contract 1.7 (invite, show_invite, revoke_invite, set_lead) are in invites.go.
+// of contract 1.7 (invite, show_invite, revoke_invite, set_lead) are in invites.go, and
+// set_alias of contract 1.8 is in alias.go.
 
 type ownerAction struct {
 	// check is the validity of the request that needs no database: 400 and 413.
@@ -57,6 +59,7 @@ var ownerActions = map[string]ownerAction{
 	cockpitapi.RoomOwnerShowInvite:     {needInvite, applyShowInvite},
 	cockpitapi.RoomOwnerRevokeInvite:   {needInvite, applyRevokeInvite},
 	cockpitapi.RoomOwnerSetLead:        {need("room"), applySetLead},
+	cockpitapi.RoomOwnerSetAlias:       {need("seat"), applySetAlias},
 }
 
 // handleOwner is POST /v1/rooms/owner/{action}; an action the server does not define is 404.
@@ -364,7 +367,9 @@ func checkSend(in *cockpitapi.RoomOwnerRequest) *refusal {
 // 409). It resets the room's turn budget, answers the open asks of the seats it
 // mentions (and the asks they forward, whose askers get a turn as if mentioned), and
 // starts a turn for each seat it mentions (the owner's turns spend no budget). A closed
-// room is 409; a paused room records it and starts nothing.
+// room is 409; a paused room records it and starts nothing. Its "@all" or "@here"
+// (contract 1.8, rooms.all) starts a turn for every member that can answer
+// (planAll); a mention of a seat's alias reaches nobody and a line says whose it is.
 func applySend(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects, in *cockpitapi.RoomOwnerRequest, resp *cockpitapi.RoomOwnerResponse) error {
 	resp.Room = in.Room
 	room, err := roomFor(ctx, tx, now, fx, in.Room, false)
@@ -386,6 +391,17 @@ func applySend(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects, in *
 	plan, err := planMentions(ctx, tx, room.ID, cockpitapi.OwnerMention, in.Text)
 	if err != nil {
 		return err
+	}
+	var all allPlan
+	if plan.All {
+		if all, err = planAll(ctx, tx, room); err != nil {
+			return err
+		}
+		for _, h := range all.reach {
+			if !slices.Contains(plan.Stored, h) {
+				plan.Stored = append(plan.Stored, h)
+			}
+		}
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE rooms_rooms SET turns_used = 0, budget_blocked_seat = '' WHERE id = ?`, room.ID); err != nil {
 		return err
@@ -413,11 +429,103 @@ func applySend(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects, in *
 			}
 		}
 	}
+	if plan.All {
+		// Every member @all reaches has its turn from it; the other mentions make the
+		// lines they make without it.
+		plan.Targets = slices.DeleteFunc(plan.Targets, func(h string) bool { return slices.Contains(all.reach, h) })
+		if err := wakeAll(ctx, tx, now, fx, room.ID, all, resp.Seq); err != nil {
+			return err
+		}
+	}
+	for _, u := range plan.Unknown {
+		if plan.AliasOf[u] != "" {
+			if _, err := systemLine(ctx, tx, now, room.ID, plan.unknownNote(u), 0); err != nil {
+				return err
+			}
+		}
+	}
 	if _, err := startTurns(ctx, tx, now, fx, room.ID, plan, resp.Seq, true); err != nil {
 		return err
 	}
 	fx.room(room.ID)
 	return nil
+}
+
+// allPlan is who the owner's "@all" reaches: reach are the members it starts a
+// turn for (or folds into the one queued), noSession the members it cannot wake
+// because they have no session; both in handle order. A paused room is reached by
+// nothing and gets no line.
+type allPlan struct {
+	paused           bool
+	reach, noSession []string
+}
+
+// planAll reads the room's members for the owner's "@all": every member that has
+// not left and is not muted, split by whether it has a session to wake. It does not
+// spend budget and RoomMaxMentions does not bound it (RoomMaxMembers does).
+func planAll(ctx context.Context, tx *sql.Tx, room roomRow) (allPlan, error) {
+	if room.Status == cockpitapi.RoomStatusPaused {
+		return allPlan{paused: true}, nil
+	}
+	var p allPlan
+	rows, err := tx.QueryContext(ctx, `SELECT m.handle, s.wake_address <> '' OR s.session_id <> '' FROM rooms_members m
+		JOIN rooms_seats s ON s.handle = m.handle WHERE m.room_id = ? AND m.left_at IS NULL AND m.muted = 0 ORDER BY m.handle`, room.ID)
+	if err != nil {
+		return p, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var h string
+		var session bool
+		if err := rows.Scan(&h, &session); err != nil {
+			return p, err
+		}
+		if session {
+			p.reach = append(p.reach, h)
+		} else {
+			p.noSession = append(p.noSession, h)
+		}
+	}
+	return p, rows.Err()
+}
+
+// wakeAll queues the turns of the owner's "@all" (as the owner's mentions: no
+// budget, a queued turn folds the mention in) and writes the one line that counts
+// them and names the members with no session, instead of a line per turn.
+func wakeAll(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects, room string, all allPlan, seq int) error {
+	if all.paused {
+		return nil
+	}
+	woken, folded := 0, 0
+	for _, h := range all.reach {
+		q, err := queueTurn(ctx, tx, now, queueIn{Room: room, Seat: h, Trigger: cockpitapi.TurnTriggerMention, TriggerSeq: seq, ByOwner: true, Quiet: true})
+		if err != nil {
+			return err
+		}
+		switch q.Outcome {
+		case mentionQueue:
+			woken++
+			fx.woke(h, q.Wake == cockpitapi.WakeKindT3)
+		case mentionFold:
+			folded++
+		}
+	}
+	line := fmt.Sprintf("@all from the owner: waking %d %s", woken, plural(woken, "seat", "seats"))
+	if folded > 0 {
+		line += fmt.Sprintf("; %d already had a turn waiting", folded)
+	}
+	if len(all.noSession) > 0 {
+		line += "; no session to wake: @" + strings.Join(all.noSession, ", @")
+	}
+	_, err := systemLine(ctx, tx, now, room, line, 0)
+	return err
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
 }
 
 // ---- force_turn, pause, close, mute, set_budget --------------------------------------

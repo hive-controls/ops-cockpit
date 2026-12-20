@@ -27,12 +27,25 @@
 //	GET  /v1/rooms/{id}          read     one room with its members, turns, prompts and budget
 //	GET  /v1/rooms/{id}/messages read     the transcript, paged
 //	POST /v1/rooms/request/confirm machine a seat confirming its own request: 403 (requests.go)
-//	POST /v1/rooms/owner/{action} admin or a human session: the seventeen actions of owner.go
+//	POST /v1/rooms/owner/{action} admin or a human session: the eighteen actions of owner.go
 //
-// The wire shapes are cockpitapi (contract 1.7); its doc comments are the rules
+// The wire shapes are cockpitapi (contract 1.8); its doc comments are the rules
 // and this package follows them. Every route of the contract is served, and the
-// lane advertises "rooms", "rooms.owner" and "rooms.invites". An owner action the
-// contract does not define answers 404.
+// lane advertises "rooms", "rooms.owner", "rooms.invites", "rooms.alias" and
+// "rooms.all". It does not advertise "rooms.discussion": the owner action discuss
+// answers 404, as an owner action the server does not define does.
+//
+// # Aliases and @all (contract 1.8)
+//
+// A seat's alias is the name others see next to its handle; only the handle is a
+// mention name. The owner sets or clears it (set_alias), and a take sets it; every
+// alias set either way follows one check (alias.go: checkAlias, which applies
+// cockpitapi.AliasPassesFor), an alias the seat already has is not judged again,
+// and a change writes a line in each room of the seat that is not closed. A
+// mention of an alias reaches nobody, and the note or line that says so names the
+// seat. The owner's "@all" or "@here" queues a turn for every member that is not
+// muted and has a session, with no budget and one line for all of them (owner.go:
+// planAll, wakeAll); a seat's starts no turn by it and gets a note.
 //
 // # Invites and the lead (contract 1.7)
 //
@@ -137,7 +150,8 @@ import (
 )
 
 // capabilities is what the lane advertises (see the package comment).
-var capabilities = []string{cockpitapi.CapabilityRooms, cockpitapi.CapabilityRoomsOwner, cockpitapi.CapabilityRoomsInvites}
+var capabilities = []string{cockpitapi.CapabilityRooms, cockpitapi.CapabilityRoomsOwner, cockpitapi.CapabilityRoomsInvites,
+	cockpitapi.CapabilityRoomsAlias, cockpitapi.CapabilityRoomsAll}
 
 // Feature describes the rooms feature.
 func Feature() feature.Feature { return newFeature(time.Now) }

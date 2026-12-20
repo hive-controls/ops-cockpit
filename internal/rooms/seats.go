@@ -214,7 +214,7 @@ func take(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects, in cockpi
 	existing, err := scanSeat(tx.QueryRowContext(ctx, `SELECT `+seatCols+` FROM rooms_seats WHERE machine_id = ? AND session_key = ?`, machine, key))
 	switch {
 	case err == nil:
-		return refreshSeat(ctx, tx, now, existing, in, session)
+		return refreshSeat(ctx, tx, now, fx, existing, in, session)
 	case !errors.Is(err, sql.ErrNoRows):
 		return takeOut{}, err
 	}
@@ -234,7 +234,10 @@ func take(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects, in cockpi
 			return takeOut{}, err
 		}
 		if !ok {
-			if err := nameFree(ctx, tx, now, in.Handle, in.Alias, ""); err != nil {
+			if err := nameFree(ctx, tx, now, in.Handle, "", ""); err != nil {
+				return takeOut{}, err
+			}
+			if err := takeAlias(ctx, tx, now, in.Alias, "", ""); err != nil {
 				return takeOut{}, err
 			}
 			if n >= maxSeats {
@@ -247,21 +250,26 @@ func take(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects, in cockpi
 		if err := mayReplace(ctx, tx, now, fx, holder, machine); err != nil {
 			return takeOut{}, err
 		}
-		if err := nameFree(ctx, tx, now, "", in.Alias, holder.Handle); err != nil {
+		if err := takeAlias(ctx, tx, now, in.Alias, holder.Alias, holder.Handle); err != nil {
 			return takeOut{}, err
 		}
 		seat.Handle, seat.CreatedAt = holder.Handle, holder.CreatedAt
 		out.seat = seat
-		_, err = tx.ExecContext(ctx, `UPDATE rooms_seats SET session_key = ?, wake_kind = ?, wake_address = ?, session_id = ?, repo = ?,
+		if _, err = tx.ExecContext(ctx, `UPDATE rooms_seats SET session_key = ?, wake_kind = ?, wake_address = ?, session_id = ?, repo = ?,
 			runtime = ?, lane = ?, alias = ?, busy_until = NULL, last_seen = ?, last_checked_at = NULL WHERE handle = ?`,
-			key, wake, address, session, in.Repo, in.Runtime, in.Lane, nullable(in.Alias), stamp(now), holder.Handle)
+			key, wake, address, session, in.Repo, in.Runtime, in.Lane, nullable(in.Alias), stamp(now), holder.Handle); err != nil {
+			return out, err
+		}
+		if in.Alias != holder.Alias {
+			err = aliasChanged(ctx, tx, now, fx, holder.Handle, in.Alias)
+		}
 		return out, err
 	}
 
 	if n >= maxSeats {
 		return takeOut{}, full
 	}
-	if err := nameFree(ctx, tx, now, "", in.Alias, ""); err != nil {
+	if err := takeAlias(ctx, tx, now, in.Alias, "", ""); err != nil {
 		return takeOut{}, err
 	}
 	base := defaultHandle(in.Repo, in.Lane)
@@ -348,11 +356,23 @@ func nameFree(ctx context.Context, tx *sql.Tx, now time.Time, handle, alias, exc
 	return nil
 }
 
+// takeAlias is nil when a take may set alias on the seat whose alias is now
+// current and whose handle is self ("" for a new seat): an empty alias, or the
+// seat's current one, is not judged; any other follows checkAlias (contract 1.8:
+// every take, a new one too).
+func takeAlias(ctx context.Context, tx *sql.Tx, now time.Time, alias, current, self string) error {
+	if alias == "" || alias == current {
+		return nil
+	}
+	return checkAlias(ctx, tx, now, alias, self)
+}
+
 // refreshSeat is a take by the session that already holds a seat: the attributes
-// the request carries are updated (an alias that another seat holds is 409), the
-// handle it names, if any, is ignored (a session has one seat, and a seat is not
-// renamed), and the contact is recorded.
-func refreshSeat(ctx context.Context, tx *sql.Tx, now time.Time, x seatRow, in cockpitapi.TakeSeatRequest, session string) (takeOut, error) {
+// the request carries are updated (an alias follows takeAlias, and a change of it
+// writes its line in the seat's open rooms), the handle it names, if any, is
+// ignored (a session has one seat, and a seat is not renamed), an empty alias keeps
+// the current one, and the contact is recorded.
+func refreshSeat(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects, x seatRow, in cockpitapi.TakeSeatRequest, session string) (takeOut, error) {
 	next := x
 	if in.Repo != "" {
 		next.Repo = in.Repo
@@ -366,16 +386,22 @@ func refreshSeat(ctx context.Context, tx *sql.Tx, now time.Time, x seatRow, in c
 	if session != "" {
 		next.SessionID = session
 	}
-	if in.Alias != "" && in.Alias != x.Alias {
-		if err := nameFree(ctx, tx, now, "", in.Alias, x.Handle); err != nil {
+	if in.Alias != "" {
+		if err := takeAlias(ctx, tx, now, in.Alias, x.Alias, x.Handle); err != nil {
 			return takeOut{}, err
 		}
 		next.Alias = in.Alias
 	}
 	changed := next.Repo != x.Repo || next.Runtime != x.Runtime || next.Lane != x.Lane || next.Alias != x.Alias
 	next.LastSeen = stamp(now)
-	_, err := tx.ExecContext(ctx, `UPDATE rooms_seats SET repo = ?, runtime = ?, lane = ?, session_id = ?, alias = ?, last_seen = ? WHERE handle = ?`,
-		next.Repo, next.Runtime, next.Lane, next.SessionID, nullable(next.Alias), next.LastSeen, x.Handle)
+	if _, err := tx.ExecContext(ctx, `UPDATE rooms_seats SET repo = ?, runtime = ?, lane = ?, session_id = ?, alias = ?, last_seen = ? WHERE handle = ?`,
+		next.Repo, next.Runtime, next.Lane, next.SessionID, nullable(next.Alias), next.LastSeen, x.Handle); err != nil {
+		return takeOut{}, err
+	}
+	var err error
+	if next.Alias != x.Alias {
+		err = aliasChanged(ctx, tx, now, fx, x.Handle, next.Alias)
+	}
 	return takeOut{seat: next, changed: changed}, err
 }
 

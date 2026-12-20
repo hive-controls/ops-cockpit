@@ -143,10 +143,29 @@ func findByClientID(ctx context.Context, q queryer, room, id string) (msgRow, bo
 // mentionPlan is what a message addresses: Stored are the handles recorded on
 // the message ("owner" and the room's seats), Targets those of them that are
 // seats other than the author, in order, and Unknown the names that are no seat
-// of the room (said in the reply's notes, never stored).
+// of the room (said in the reply's notes, never stored). All is true when the text
+// mentions cockpitapi.AllMention or HereMention (contract 1.8, rooms.all), which
+// are neither stored nor unknown. AliasOf maps an unknown name that is a seat's
+// alias to that seat's handle (contract 1.8, rooms.alias), for the first
+// maxUnknownNotes unknown names (the ones a note is written for).
 type mentionPlan struct {
 	Stored, Targets, Unknown []string
+	All                      bool
+	AliasOf                  map[string]string
 }
+
+// unknownNote is the note of a mentioned name that is no seat of the room; for a
+// seat's alias it names that seat, since only the handle is a mention name.
+func (p mentionPlan) unknownNote(name string) string {
+	if h := p.AliasOf[name]; h != "" {
+		return "no seat @" + name + " in this room: " + name + " is the shown name of @" + h + ", mention it as @" + h
+	}
+	return "no seat @" + name + " in this room"
+}
+
+// allNote is the note of a seat's post that mentions @all or @here: it starts no
+// turn by it (contract 1.8, rooms.all).
+const allNote = "@all and @here wake every member only in a message from the owner: yours woke no one by it"
 
 // planMentions reads the mentions of a text for a message of author in a room: one
 // query for the room's seats, however many names the text holds.
@@ -177,6 +196,8 @@ func planMentions(ctx context.Context, q queryer, room, author, text string) (me
 		case h == author:
 		case h == cockpitapi.OwnerMention:
 			p.Stored = append(p.Stored, h)
+		case h == cockpitapi.AllMention || h == cockpitapi.HereMention:
+			p.All = true
 		case members[h]:
 			p.Stored = append(p.Stored, h)
 			p.Targets = append(p.Targets, h)
@@ -184,7 +205,30 @@ func planMentions(ctx context.Context, q queryer, room, author, text string) (me
 			p.Unknown = append(p.Unknown, h)
 		}
 	}
-	return p, nil
+	if len(p.Unknown) == 0 {
+		return p, nil
+	}
+	look := p.Unknown[:min(len(p.Unknown), maxUnknownNotes)]
+	args := make([]any, 0, len(look))
+	for _, u := range look {
+		args = append(args, u)
+	}
+	arows, err := q.QueryContext(ctx, `SELECT alias, handle FROM rooms_seats WHERE alias IN (`+marks(len(look))+`)`, args...)
+	if err != nil {
+		return p, err
+	}
+	defer arows.Close()
+	for arows.Next() {
+		var alias, handle string
+		if err := arows.Scan(&alias, &handle); err != nil {
+			return p, err
+		}
+		if p.AliasOf == nil {
+			p.AliasOf = map[string]string{}
+		}
+		p.AliasOf[alias] = handle
+	}
+	return p, arows.Err()
 }
 
 // maxUnknownNotes bounds the notes about names that are no seat of the room.
@@ -207,7 +251,10 @@ func startTurns(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects, roo
 			res.Notes = append(res.Notes, fmt.Sprintf("and %d more names are no seat of this room", len(plan.Unknown)-i))
 			break
 		}
-		res.Notes = append(res.Notes, "no seat @"+u+" in this room")
+		res.Notes = append(res.Notes, plan.unknownNote(u))
+	}
+	if plan.All && !byOwner {
+		res.Notes = append(res.Notes, allNote)
 	}
 	for i, h := range plan.Targets {
 		if i >= cockpitapi.RoomMaxMentions {

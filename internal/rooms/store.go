@@ -271,6 +271,9 @@ type queueIn struct {
 	TriggerSeq int
 	// ByOwner is true when the owner caused it (it spends no budget).
 	ByOwner bool
+	// Quiet writes no transcript line for a queued or folded turn: the caller
+	// writes one line for many turns (the owner's "@all").
+	Quiet bool
 }
 
 // queueResult is what queueTurn did. TurnID is set when a turn was queued. Seq is
@@ -344,6 +347,9 @@ func queueTurn(ctx context.Context, tx *sql.Tx, now time.Time, in queueIn) (queu
 			return res, err
 		}
 		res.Note = "@" + in.Seat + " was not woken: " + why + "; the room waits on the owner"
+	}
+	if in.Quiet && (out == mentionQueue || out == mentionFold) {
+		return res, nil
 	}
 	res.Seq, err = systemLine(ctx, tx, now, in.Room, res.Note, res.TurnID)
 	return res, err
