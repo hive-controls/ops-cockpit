@@ -412,7 +412,7 @@ func applyConfirmRequest(ctx context.Context, tx *sql.Tx, now time.Time, fx *eff
 // is a member of the room by then, so queueTurn's one refusal (not a member) cannot happen:
 // only a database failure is returned.
 func wakeAsker(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects, room, seat string) error {
-	q, err := queueTurn(ctx, tx, now, queueIn{Room: room, Seat: seat, Trigger: cockpitapi.TurnTriggerOwner, ByOwner: true})
+	q, err := queueTurn(ctx, tx, now, fx, queueIn{Room: room, Seat: seat, Trigger: cockpitapi.TurnTriggerOwner, ByOwner: true})
 	if err != nil {
 		return err
 	}

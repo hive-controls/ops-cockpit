@@ -78,3 +78,65 @@ func TestMigrationKeepsRoomsAndTheirRows(t *testing.T) {
 		t.Error("a member of a room that does not exist was stored: the foreign key to rooms_rooms is gone")
 	}
 }
+
+// TestADataFolderOfV010UpgradesToDiscussions: a database made by the migrations of
+// v0.1.0 (0001 and 0002), holding a room with members, messages and turns, keeps
+// every row through 0003; afterwards the room has no discussion, its turns are not
+// discussion turns, and a discussion can be stored, within the checks.
+func TestADataFolderOfV010UpgradesToDiscussions(t *testing.T) {
+	dir := t.TempDir()
+	old := fstest.MapFS{}
+	for _, name := range []string{"0001_rooms_tables.sql", "0002_invites_and_lead.sql"} {
+		b, err := fs.ReadFile(migrationsFS(), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		old[name] = &fstest.MapFile{Data: b}
+	}
+	db := storetest.Open(t, dir, store.MigrationSet{Owner: "rooms", FS: old})
+	for _, q := range []string{
+		`INSERT INTO rooms_seats (handle, machine_id, session_key, wake_kind, last_seen, created_at) VALUES ('alpha', 'm', 'poll:1', 'poll', 'x', 'x')`,
+		`INSERT INTO rooms_rooms (id, name, turn_budget, turns_used, last_seq, created_at, lead) VALUES ('r1', 'R1', 20, 3, 1, 'x', 'alpha')`,
+		`INSERT INTO rooms_members (room_id, handle, joined_at) VALUES ('r1', 'alpha', 'x')`,
+		`INSERT INTO rooms_messages (room_id, seq, author_kind, author_handle, created_at, body) VALUES ('r1', 1, 'seat', 'alpha', 'x', 'hi')`,
+		`INSERT INTO rooms_turns (room_id, handle, machine_id, trigger, requested_at) VALUES ('r1', 'alpha', 'm', 'mention', 'x')`,
+	} {
+		if _, err := db.Unguarded().Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db = storetest.Open(t, dir, store.MigrationSet{Owner: "rooms", FS: migrationsFS()})
+	defer db.Close()
+	room, err := loadRoom(t.Context(), db, "r1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if room.Budget != 20 || room.Used != 3 || room.Lead != "alpha" || room.LastSeq != 1 || room.Disc != (discRow{}) {
+		t.Errorf("the room after 0003 reads %+v", room)
+	}
+	turns, err := loadTurns(t.Context(), db, qLiveByRoom, "r1")
+	if err != nil || len(turns) != 1 || turns[0].Disc || turns[0].Status != "queued" {
+		t.Errorf("the turn after 0003 reads %+v (%v)", turns, err)
+	}
+	for _, q := range []string{
+		`UPDATE rooms_rooms SET discussion_until = 'x', discussion_away_at = 'x', discussion_turns = 60, discussion_ended = 'turns' WHERE id = 'r1'`,
+		`UPDATE rooms_turns SET discussion = 1`,
+	} {
+		if _, err := db.Unguarded().Exec(q); err != nil {
+			t.Errorf("%s: %v", q, err)
+		}
+	}
+	for _, q := range []string{
+		`UPDATE rooms_rooms SET discussion_turns = 61`,
+		`UPDATE rooms_rooms SET discussion_ended = 'later'`,
+		`UPDATE rooms_turns SET discussion = 2`,
+	} {
+		if _, err := db.Unguarded().Exec(q); err == nil {
+			t.Errorf("%s was stored: the check is missing", q)
+		}
+	}
+}

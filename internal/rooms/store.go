@@ -33,15 +33,28 @@ type roomRow struct {
 	BriefAt                   string
 	CreatedAt, ClosedAt       string
 	Lead                      string
+	// Disc is the room's latest discussion (contract 1.8).
+	Disc discRow
 }
 
+// discCols are a room's discussion columns (migration 0003); roomDiscCols the
+// same of the room rd that the turn queries join.
+const (
+	discCols = `COALESCE(discussion_until, ''), COALESCE(discussion_away_at, ''), discussion_turns, discussion_ended,
+	COALESCE(discussion_ended_at, '')`
+	roomDiscCols = `COALESCE(rd.discussion_until, ''), COALESCE(rd.discussion_away_at, ''), COALESCE(rd.discussion_turns, 0),
+	COALESCE(rd.discussion_ended, ''), COALESCE(rd.discussion_ended_at, '')`
+)
+
+func (d *discRow) dests() []any { return []any{&d.Until, &d.AwayAt, &d.Turns, &d.Ended, &d.EndedAt} }
+
 const roomCols = `id, name, purpose, status, listed, turn_budget, turns_used, budget_blocked_seat, last_seq,
-	brief_text, brief_author, brief_seq, COALESCE(brief_at, ''), created_at, COALESCE(closed_at, ''), lead`
+	brief_text, brief_author, brief_seq, COALESCE(brief_at, ''), created_at, COALESCE(closed_at, ''), lead, ` + discCols
 
 func scanRoom(r scanner) (roomRow, error) {
 	var x roomRow
-	err := r.Scan(&x.ID, &x.Name, &x.Purpose, &x.Status, &x.Listed, &x.Budget, &x.Used, &x.BlockedSeat, &x.LastSeq,
-		&x.BriefText, &x.BriefAuthor, &x.BriefSeq, &x.BriefAt, &x.CreatedAt, &x.ClosedAt, &x.Lead)
+	err := r.Scan(append([]any{&x.ID, &x.Name, &x.Purpose, &x.Status, &x.Listed, &x.Budget, &x.Used, &x.BlockedSeat, &x.LastSeq,
+		&x.BriefText, &x.BriefAuthor, &x.BriefSeq, &x.BriefAt, &x.CreatedAt, &x.ClosedAt, &x.Lead}, x.Disc.dests()...)...)
 	return x, err
 }
 
@@ -126,7 +139,9 @@ func loadMember(ctx context.Context, q queryer, room, handle string) (memberRow,
 func (m memberRow) active() bool { return !m.Left }
 
 // turnRow is one turn. Seen is when its seat last checked in (a poll seat) or
-// its machine last claimed (a t3 seat): what lapse reads for a queued turn.
+// its machine last claimed (a t3 seat): what lapse reads for a queued turn. Disc
+// is true for a plain discussion turn, and RoomDisc is its room's latest
+// discussion, which lapse reads for one (contract 1.8).
 type turnRow struct {
 	ID                                     int64
 	Room, Handle, Machine, Trigger, Status string
@@ -134,6 +149,8 @@ type turnRow struct {
 	TriggerSeq, StartSeq                   int
 	Requested, Started, Ended, Seen        string
 	Dismissed                              bool
+	Disc                                   bool
+	RoomDisc                               discRow
 }
 
 // The queries that read turns, each stating the condition of the partial index
@@ -143,9 +160,10 @@ type turnRow struct {
 const (
 	turnCols = `SELECT t.id, t.room_id, t.handle, t.machine_id, t.trigger, t.status, t.reason, t.trigger_seq, t.start_seq,
 	t.requested_at, COALESCE(t.started_at, ''), COALESCE(t.ended_at, ''), t.dismissed,
-	COALESCE(` + turnSeen + `, ''), COALESCE(s.wake_kind, '')
+	COALESCE(` + turnSeen + `, ''), COALESCE(s.wake_kind, ''), t.discussion, ` + roomDiscCols + `
 	FROM rooms_turns t`
-	turnJoin = ` LEFT JOIN rooms_seats s ON s.handle = t.handle LEFT JOIN rooms_relays rl ON rl.machine_id = t.machine_id `
+	turnJoin = ` LEFT JOIN rooms_seats s ON s.handle = t.handle LEFT JOIN rooms_relays rl ON rl.machine_id = t.machine_id
+	LEFT JOIN rooms_rooms rd ON rd.id = t.room_id `
 	// turnSeen is when the seat of turn t last checked in (poll) or its machine last
 	// claimed (t3), over turnJoin: the base of a queued turn's lapse (rules.go: lapse).
 	turnSeen = `CASE s.wake_kind WHEN 'poll' THEN s.last_checked_at ELSE rl.last_claim_at END`
@@ -180,7 +198,8 @@ const (
 func scanTurn(r scanner) (turnRow, error) {
 	var x turnRow
 	err := r.Scan(&x.ID, &x.Room, &x.Handle, &x.Machine, &x.Trigger, &x.Status, &x.Reason, &x.TriggerSeq, &x.StartSeq,
-		&x.Requested, &x.Started, &x.Ended, &x.Dismissed, &x.Seen, &x.Wake)
+		&x.Requested, &x.Started, &x.Ended, &x.Dismissed, &x.Seen, &x.Wake, &x.Disc, &x.RoomDisc.Until, &x.RoomDisc.AwayAt,
+		&x.RoomDisc.Turns, &x.RoomDisc.Ended, &x.RoomDisc.EndedAt)
 	return x, err
 }
 
@@ -274,6 +293,14 @@ type queueIn struct {
 	// Quiet writes no transcript line for a queued or folded turn: the caller
 	// writes one line for many turns (the owner's "@all").
 	Quiet bool
+	// Free is true for a seat-started turn that an active discussion makes free
+	// (a seat's mention, the lead's turn for a seat's ask; contract 1.8): while
+	// the discussion is active it spends no budget and counts in its turns.
+	Free bool
+	// Discussion is true for a discussion turn (discussionTurns): it is queued
+	// only while the discussion is active, spends no budget, counts in its turns,
+	// writes no line at all, and is stored as a plain discussion turn.
+	Discussion bool
 }
 
 // queueResult is what queueTurn did. TurnID is set when a turn was queued. Seq is
@@ -291,7 +318,7 @@ type queueResult struct {
 // spends the budget when a seat caused it), folds the mention into the queued turn,
 // or refuses, and appends the transcript line that says so. A seat that never was
 // a member, or does not exist, is a 404 refusal: the caller filters those.
-func queueTurn(ctx context.Context, tx *sql.Tx, now time.Time, in queueIn) (queueResult, error) {
+func queueTurn(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects, in queueIn) (queueResult, error) {
 	room, err := loadRoom(ctx, tx, in.Room)
 	if err != nil {
 		return queueResult{}, err
@@ -307,12 +334,21 @@ func queueTurn(ctx context.Context, tx *sql.Tx, now time.Time, in queueIn) (queu
 	if !ok || !isMember {
 		return queueResult{}, notFound("member", "")
 	}
+	// The discussion is read as this write has left it, turn by turn: the turn
+	// that reaches its ceiling ends it, and the later turns of the same write
+	// follow the rules without one (contract 1.8).
+	on := discussionOn(room.Disc, now)
+	if in.Discussion && !on {
+		return queueResult{Outcome: mentionNoDiscussion}, nil
+	}
+	free := on && (in.Discussion || in.Free)
+	counted := free && !in.ByOwner
 	var queued int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM rooms_turns WHERE room_id = ? AND handle = ? AND status = 'queued'`,
 		in.Room, in.Seat).Scan(&queued); err != nil {
 		return queueResult{}, err
 	}
-	out, why := decideMention(mentionFacts{ByOwner: in.ByOwner, RoomStatus: room.Status, Active: mem.active(), Muted: mem.Muted,
+	out, why := decideMention(mentionFacts{ByOwner: in.ByOwner, Free: free, RoomStatus: room.Status, Active: mem.active(), Muted: mem.Muted,
 		HasSession: seat.hasSession(), Queued: queued > 0, TurnsUsed: room.Used, TurnBudget: room.Budget})
 	res := queueResult{Outcome: out, Wake: seat.WakeKind}
 	switch out {
@@ -324,21 +360,34 @@ func queueTurn(ctx context.Context, tx *sql.Tx, now time.Time, in queueIn) (queu
 		if err := settleAsks(ctx, tx, now, in.Room); err != nil {
 			return res, err
 		}
-		r, err := tx.ExecContext(ctx, `INSERT INTO rooms_turns (room_id, handle, machine_id, trigger, trigger_seq, requested_at)
-			VALUES (?, ?, ?, ?, ?, ?)`, in.Room, in.Seat, seat.MachineID, in.Trigger, in.TriggerSeq, stamp(now))
+		r, err := tx.ExecContext(ctx, `INSERT INTO rooms_turns (room_id, handle, machine_id, trigger, trigger_seq, requested_at, discussion)
+			VALUES (?, ?, ?, ?, ?, ?, ?)`, in.Room, in.Seat, seat.MachineID, in.Trigger, in.TriggerSeq, stamp(now), in.Discussion)
 		if err != nil {
 			return res, err
 		}
 		if res.TurnID, err = r.LastInsertId(); err != nil {
 			return res, err
 		}
-		if !in.ByOwner {
+		if !in.ByOwner && !free {
 			if _, err := tx.ExecContext(ctx, `UPDATE rooms_rooms SET turns_used = turns_used + 1 WHERE id = ?`, in.Room); err != nil {
+				return res, err
+			}
+		}
+		if counted {
+			if err := countDiscussionTurn(ctx, tx, now, fx, room); err != nil {
 				return res, err
 			}
 		}
 		res.Note = "Waking @" + in.Seat
 	case mentionFold:
+		// A mention that folds into a queued discussion turn makes it a mention
+		// turn, which the end of the discussion does not cancel (contract 1.8).
+		if !in.Discussion && in.Trigger == cockpitapi.TurnTriggerMention {
+			if _, err := tx.ExecContext(ctx, `UPDATE rooms_turns SET discussion = 0 WHERE room_id = ? AND handle = ? AND status = 'queued' AND discussion = 1`,
+				in.Room, in.Seat); err != nil {
+				return res, err
+			}
+		}
 		res.Note = "@" + in.Seat + " already has a turn waiting"
 	case mentionIneligible:
 		res.Note = "@" + in.Seat + " was not woken: " + why
@@ -348,7 +397,7 @@ func queueTurn(ctx context.Context, tx *sql.Tx, now time.Time, in queueIn) (queu
 		}
 		res.Note = "@" + in.Seat + " was not woken: " + why + "; the room waits on the owner"
 	}
-	if in.Quiet && (out == mentionQueue || out == mentionFold) {
+	if in.Quiet && (out == mentionQueue || out == mentionFold) || in.Discussion {
 		return res, nil
 	}
 	res.Seq, err = systemLine(ctx, tx, now, in.Room, res.Note, res.TurnID)
@@ -448,6 +497,14 @@ func expireTurns(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects, sc
 	}
 	turns, err := loadTurns(ctx, tx, query, arg)
 	if err != nil {
+		return err
+	}
+	// A discussion that ended by its time or by the owner's absence is stored
+	// first, with its line, before the write's own rules apply (contract 1.8):
+	// for the room of a write into a room, and for every room the turns in scope
+	// are in. Every write into a room passes here (or, a relay claim, through
+	// settleDiscussions itself).
+	if err := settleDiscussions(ctx, tx, now, fx, sc.room, turns); err != nil {
 		return err
 	}
 	for _, t := range turns {

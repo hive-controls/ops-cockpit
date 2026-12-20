@@ -64,8 +64,8 @@ func wired(t *testing.T) (call func(method, path, bearer, body string) *httptest
 }
 
 // TestMetaReportsContract18AndRooms: the server speaks contract 1.8 and advertises
-// exactly what it serves: rooms, rooms.alias, rooms.all, rooms.invites and
-// rooms.owner, and not rooms.discussion, which it does not serve.
+// exactly what it serves: rooms, rooms.alias, rooms.all, rooms.discussion,
+// rooms.invites and rooms.owner.
 func TestMetaReportsContract18AndRooms(t *testing.T) {
 	call, read, _ := wired(t)
 	w := call("GET", cockpitapi.RouteMeta, read, "")
@@ -76,7 +76,7 @@ func TestMetaReportsContract18AndRooms(t *testing.T) {
 	if m.ContractVersion != "1.8" || cockpitapi.ContractVersion != "1.8" {
 		t.Fatalf("contract %q (module %q), want 1.8", m.ContractVersion, cockpitapi.ContractVersion)
 	}
-	want := "bus,fleet.nodes,memory,memory.search.fts,rooms,rooms.alias,rooms.all,rooms.invites,rooms.owner,stream.typed"
+	want := "bus,fleet.nodes,memory,memory.search.fts,rooms,rooms.alias,rooms.all,rooms.discussion,rooms.invites,rooms.owner,stream.typed"
 	if got := strings.Join(m.Capabilities, ","); got != want {
 		t.Fatalf("capabilities %q, want %q", got, want)
 	}

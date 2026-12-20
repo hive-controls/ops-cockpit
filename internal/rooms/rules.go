@@ -221,6 +221,9 @@ const (
 	mentionBudget
 	// mentionPaused: the room is paused; the message is recorded and no turn starts.
 	mentionPaused
+	// mentionNoDiscussion: a discussion turn, and the room's discussion is not
+	// active (it never was, or this write ended it); nothing is queued.
+	mentionNoDiscussion
 )
 
 // mentionFacts are what decideMention looks at.
@@ -228,6 +231,9 @@ type mentionFacts struct {
 	// ByOwner is true when the owner's message made the mention (the owner's
 	// turns spend no budget), false for a seat's message.
 	ByOwner bool
+	// Free is true for a seat-started turn that an active discussion makes free
+	// (contract 1.8): it spends no budget and is never refused for it.
+	Free bool
 	// RoomStatus is the room's stored status.
 	RoomStatus string
 	// Active is true while the seat is a member that has not left or been removed.
@@ -261,7 +267,7 @@ func decideMention(f mentionFacts) (mentionOutcome, string) {
 		return mentionIneligible, "has no session to wake"
 	case f.Queued:
 		return mentionFold, ""
-	case !f.ByOwner && f.TurnsUsed >= f.TurnBudget:
+	case !f.ByOwner && !f.Free && f.TurnsUsed >= f.TurnBudget:
 		return mentionBudget, "the turn budget is spent"
 	}
 	return mentionQueue, ""
@@ -277,15 +283,21 @@ const idleLimit = 24 * time.Hour
 const (
 	reasonExpired = "no result in time"
 	reasonIdle    = "the seat did not check in for 24 hours"
+	// reasonDiscussionEnded is the reason of a plain discussion turn that was
+	// still queued when its discussion ended.
+	reasonDiscussionEnded = "the discussion ended before the turn started"
 )
 
-// lapse is the rule of the two lazy endings of a turn: a running turn that has
-// run for more than turnExpiry fails (evExpire, at the moment it expired), and a
+// lapse is the rule of the three lazy endings of a turn: a running turn that has
+// run for more than turnExpiry fails (evExpire, at the moment it expired); a
 // queued turn whose seat has not checked in for idleLimit since the turn was
-// queued is cancelled (evCancel, at the moment that was so). Seen is when the
-// seat last checked in (poll) or its machine last claimed (t3). ok is false for
-// a turn that has not lapsed. A GET reports the ending (effective); the next write
-// that touches the room or the seat stores it (expireTurns).
+// queued is cancelled (evCancel, at the moment that was so); and a queued plain
+// discussion turn is cancelled when its room's discussion has ended (evCancel, at
+// the moment it ended: contract 1.8, a claim or a read never starts one after
+// the end). The earlier of the last two wins. Seen is when the seat last checked
+// in (poll) or its machine last claimed (t3). ok is false for a turn that has not
+// lapsed. A GET reports the ending (effective); the next write that touches the
+// room or the seat stores it (expireTurns).
 func lapse(t turnRow, now time.Time) (ev turnEvent, reason string, at time.Time, ok bool) {
 	switch t.Status {
 	case cockpitapi.TurnRunning:
@@ -298,10 +310,90 @@ func lapse(t turnRow, now time.Time) (ev turnEvent, reason string, at time.Time,
 			base = seen
 		}
 		if now.Sub(base) > idleLimit {
-			return evCancel, reasonIdle, base.Add(idleLimit), true
+			ev, reason, at, ok = evCancel, reasonIdle, base.Add(idleLimit), true
 		}
+		if t.Disc {
+			if active, _, ended := discussionState(t.RoomDisc, now); !active && (!ok || ended.Before(at)) {
+				ev, reason, at, ok = evCancel, reasonDiscussionEnded, ended, true
+			}
+		}
+		return ev, reason, at, ok
 	}
 	return 0, "", time.Time{}, false
+}
+
+// ---- discussions (contract 1.8, rooms.discussion) ----------------------------
+
+// discRow is a room's latest discussion as stored (migration 0003). Until is ""
+// for a room that never had one. Ended is "" until an end is stored (then a
+// cockpitapi.DiscussionEnded* value, EndedAt when it happened); an end by time
+// or by absence is derived (discussionState) before a write stores it.
+type discRow struct {
+	Until, AwayAt  string
+	Turns          int
+	Ended, EndedAt string
+}
+
+// discussionState is the rule of when a discussion is active (contract 1.8): at
+// now it is active while nothing ended it, now is before Until, now is before
+// AwayAt and fewer than RoomMaxDiscussionTurns turns were made free. For one that
+// is not active it gives the reason it ended and when; an end by time and by
+// absence that both passed is the one whose time came first, and at the same
+// instant it is by time. A room that never had a discussion is not active and has
+// no reason.
+func discussionState(d discRow, now time.Time) (active bool, reason string, at time.Time) {
+	switch {
+	case d.Until == "":
+		return false, "", time.Time{}
+	case d.Ended != "":
+		at = parseStamp(d.EndedAt)
+		if at.IsZero() {
+			at = now
+		}
+		return false, d.Ended, at
+	}
+	until, away := parseStamp(d.Until), parseStamp(d.AwayAt)
+	switch {
+	case !until.After(away) && !now.Before(until):
+		return false, cockpitapi.DiscussionEndedTime, until
+	case !now.Before(away):
+		return false, cockpitapi.DiscussionEndedAway, away
+	case d.Turns >= cockpitapi.RoomMaxDiscussionTurns:
+		// The write that reaches the ceiling stores this end; it is here so that no
+		// row could make a discussion active past it.
+		return false, cockpitapi.DiscussionEndedTurns, now
+	}
+	return true, "", time.Time{}
+}
+
+// discussionOn reports whether the room's discussion is active at now.
+func discussionOn(d discRow, now time.Time) bool {
+	active, _, _ := discussionState(d, now)
+	return active
+}
+
+// discussionWire is the room's latest discussion as a client sees it at now
+// (RoomSummary.Discussion): nil for a room that never had one, an ended one with
+// its reason. Until, AwayAt and TurnsUsed are always sent.
+func discussionWire(d discRow, now time.Time) *cockpitapi.RoomDiscussion {
+	if d.Until == "" {
+		return nil
+	}
+	active, reason, _ := discussionState(d, now)
+	out := &cockpitapi.RoomDiscussion{Until: d.Until, AwayAt: d.AwayAt, TurnsUsed: d.Turns}
+	if !active {
+		out.EndedReason = reason
+	}
+	return out
+}
+
+// activeDiscussion is the discussion a seat's read carries
+// (ReadRoomResponse.Discussion): the room's while it is active, else nil.
+func activeDiscussion(d discRow, now time.Time) *cockpitapi.RoomDiscussion {
+	if !discussionOn(d, now) {
+		return nil
+	}
+	return discussionWire(d, now)
 }
 
 // effective is the turn as a reader sees it at now: a lapsed turn is reported as

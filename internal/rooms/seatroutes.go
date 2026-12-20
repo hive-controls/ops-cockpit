@@ -57,6 +57,10 @@ func enter(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects, p auth.P
 	if err := expireTurns(ctx, tx, now, fx, scope{room: t.Room}); err != nil {
 		return sc, err
 	}
+	// The room as the lazy rules left it (a discussion's end, contract 1.8).
+	if sc.room, err = loadRoom(ctx, tx, t.Room); err != nil {
+		return sc, err
+	}
 	mem, ok, err := loadMember(ctx, tx, t.Room, seat.Handle)
 	sc.mem, sc.member = mem, ok && mem.active()
 	return sc, err
@@ -181,6 +185,14 @@ func roomTarget(room, seat string, id *cockpitapi.SeatIdentity, session string) 
 // a turn; the notes say where it went (routeAsk). The lead's post that mentions
 // an asking seat answers its asks that are with this lead now (leadAnswers); with
 // forward it passes one on to the owner and answers nothing (rule D).
+//
+// While the room's discussion is active (contract 1.8) the post's mention turns and
+// the lead's turn for its ask spend no budget and count in the discussion's turns,
+// and it gives the other members discussion turns; the order is the contract's:
+// the mention turns, then the lead's turn, then the discussion turns, so that the
+// turn that reaches the discussion's ceiling ends it and the later ones follow the
+// rules without one. Outside a discussion the lead's turn is queued first, as in
+// contract 1.7.
 func postOp() seatOp[cockpitapi.PostRoomRequest, cockpitapi.PostRoomResponse] {
 	return seatOp[cockpitapi.PostRoomRequest, cockpitapi.PostRoomResponse]{
 		name: "post", room: true,
@@ -246,10 +258,12 @@ func postOp() seatOp[cockpitapi.PostRoomRequest, cockpitapi.PostRoomResponse] {
 				}
 			}
 			var notes []string
+			// In a discussion the lead's turn waits until the mention turns are queued.
+			deferLead := discussionOn(sc.room.Disc, now)
+			askTo := ""
 			if isAsk || in.Forward != 0 {
-				askTo := ""
 				if isAsk && in.Forward == 0 && !isLead {
-					if askTo, notes, err = routeAsk(ctx, tx, now, fx, sc, resp, &plan); err != nil {
+					if askTo, notes, err = routeAsk(ctx, tx, now, fx, sc, resp, &plan, deferLead); err != nil {
 						return err
 					}
 				}
@@ -260,6 +274,14 @@ func postOp() seatOp[cockpitapi.PostRoomRequest, cockpitapi.PostRoomResponse] {
 			}
 			res, err := startTurns(ctx, tx, now, fx, sc.room.ID, plan, resp.Seq, false)
 			if err != nil {
+				return err
+			}
+			if deferLead && askTo != "" {
+				if err := queueLead(ctx, tx, now, fx, sc.room.ID, lead, resp); err != nil {
+					return err
+				}
+			}
+			if err := discussionTurns(ctx, tx, now, fx, sc.room.ID, sc.seat.Handle, resp.Seq); err != nil {
 				return err
 			}
 			// The post ends the seat's own turn last: the ask, and every turn the post
@@ -281,9 +303,10 @@ func postOp() seatOp[cockpitapi.PostRoomRequest, cockpitapi.PostRoomResponse] {
 // returns the lead's handle, or "" for the owner, with the notes for the poster.
 // The ask goes to the owner in a room with no lead, in a turn the owner caused,
 // and when the lead cannot be given a turn now (leadCanAnswer). Otherwise it goes
-// to the lead, whose turn this queues, or joins the one queued; the lead leaves
-// plan, so startTurns does not queue it again.
-func routeAsk(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects, sc scene, resp *cockpitapi.PostRoomResponse, plan *mentionPlan) (string, []string, error) {
+// to the lead, whose turn this queues (or, with later, the caller queues after the
+// post's mention turns: queueLead), or joins the one queued; the lead leaves plan,
+// so startTurns does not queue it again.
+func routeAsk(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects, sc scene, resp *cockpitapi.PostRoomResponse, plan *mentionPlan, later bool) (string, []string, error) {
 	lead := sc.room.Lead
 	if lead == "" {
 		return "", nil, nil
@@ -296,15 +319,31 @@ func routeAsk(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects, sc sc
 	}
 	// leadCanAnswer made queueTurn's decision: this queues the lead's turn or joins the one queued.
 	plan.Targets = slices.DeleteFunc(slices.Clone(plan.Targets), func(h string) bool { return h == lead })
-	q, err := queueTurn(ctx, tx, now, queueIn{Room: sc.room.ID, Seat: lead, Trigger: cockpitapi.TurnTriggerMention, TriggerSeq: resp.Seq})
+	if !later {
+		if err := queueLead(ctx, tx, now, fx, sc.room.ID, lead, resp); err != nil {
+			return "", nil, err
+		}
+	}
+	return lead, []string{askedLead(lead)}, nil
+}
+
+// askedLead is the note of an ask that went to the lead.
+func askedLead(lead string) string {
+	return "your ask went to @" + lead + ", the room's lead, who answers it or passes it on to the owner"
+}
+
+// queueLead queues the lead's turn for a seat's ask (or joins the one queued). An
+// active discussion makes it free (contract 1.8).
+func queueLead(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects, room, lead string, resp *cockpitapi.PostRoomResponse) error {
+	q, err := queueTurn(ctx, tx, now, fx, queueIn{Room: room, Seat: lead, Trigger: cockpitapi.TurnTriggerMention, TriggerSeq: resp.Seq, Free: true})
 	if err != nil {
-		return "", nil, err
+		return err
 	}
 	if q.Outcome == mentionQueue {
 		resp.Started = append(resp.Started, cockpitapi.SeatRef{Seat: lead})
 		fx.woke(lead, q.Wake == cockpitapi.WakeKindT3)
 	}
-	return lead, []string{"your ask went to @" + lead + ", the room's lead, who answers it or passes it on to the owner"}, nil
+	return nil
 }
 
 // leadAnswers is the post of the room's lead mentioning seats: it answers their
@@ -411,7 +450,7 @@ func readOp() seatOp[cockpitapi.ReadRoomRequest, cockpitapi.ReadRoomResponse] {
 			if resp.Messages, err = records(ctx, tx, now, sc.room.ID, msgs, in.Headers); err != nil {
 				return err
 			}
-			resp.Brief, resp.Lead = briefOf(sc.room), sc.room.Lead
+			resp.Brief, resp.Lead, resp.Discussion = briefOf(sc.room), sc.room.Lead, activeDiscussion(sc.room.Disc, now)
 			if resp.Asks, err = leadAsks(ctx, tx, now, sc.room, sc.seat.Handle); err != nil {
 				return err
 			}

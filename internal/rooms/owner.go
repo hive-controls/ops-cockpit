@@ -32,7 +32,7 @@ import (
 // except close itself and dismiss (which only clears what waits on the owner), and
 // show_invite and revoke_invite (closing revoked its invites already). The actions
 // of contract 1.7 (invite, show_invite, revoke_invite, set_lead) are in invites.go, and
-// set_alias of contract 1.8 is in alias.go.
+// set_alias of contract 1.8 is in alias.go and discuss in discussion.go.
 
 type ownerAction struct {
 	// check is the validity of the request that needs no database: 400 and 413.
@@ -60,6 +60,7 @@ var ownerActions = map[string]ownerAction{
 	cockpitapi.RoomOwnerRevokeInvite:   {needInvite, applyRevokeInvite},
 	cockpitapi.RoomOwnerSetLead:        {need("room"), applySetLead},
 	cockpitapi.RoomOwnerSetAlias:       {need("seat"), applySetAlias},
+	cockpitapi.RoomOwnerDiscuss:        {checkDiscuss, applyDiscuss},
 }
 
 // handleOwner is POST /v1/rooms/owner/{action}; an action the server does not define is 404.
@@ -154,13 +155,18 @@ func closedRoom() *refusal {
 }
 
 // roomFor loads a room for an action and stores the lapse of its turns first, like
-// every write into a room. open is true for an action a closed room refuses.
+// every write into a room (and the end of a discussion that ended by its time or
+// by the owner's absence), and returns the room as that left it. open is true for
+// an action a closed room refuses.
 func roomFor(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects, id string, open bool) (roomRow, error) {
 	room, err := loadRoom(ctx, tx, id)
 	if err != nil {
 		return room, err
 	}
 	if err := expireTurns(ctx, tx, now, fx, scope{room: room.ID}); err != nil {
+		return room, err
+	}
+	if room, err = loadRoom(ctx, tx, id); err != nil {
 		return room, err
 	}
 	if open && room.Status == cockpitapi.RoomStatusClosed {
@@ -370,6 +376,9 @@ func checkSend(in *cockpitapi.RoomOwnerRequest) *refusal {
 // room is 409; a paused room records it and starts nothing. Its "@all" or "@here"
 // (contract 1.8, rooms.all) starts a turn for every member that can answer
 // (planAll); a mention of a seat's alias reaches nobody and a line says whose it is.
+// While the room's discussion is active (contract 1.8, rooms.discussion) it gives
+// the other members discussion turns after its mention turns, and, sent by a
+// person signed in to the Cockpit, it moves the discussion's away limit.
 func applySend(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects, in *cockpitapi.RoomOwnerRequest, resp *cockpitapi.RoomOwnerResponse) error {
 	resp.Room = in.Room
 	room, err := roomFor(ctx, tx, now, fx, in.Room, false)
@@ -405,6 +414,13 @@ func applySend(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects, in *
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE rooms_rooms SET turns_used = 0, budget_blocked_seat = '' WHERE id = ?`, room.ID); err != nil {
 		return err
+	}
+	// Only a person's message is a word from the owner for the away limit of a
+	// discussion: a bearer token on the owner's machine can be read by its agents.
+	if byPerson(ctx) {
+		if err := ownerWord(ctx, tx, now, room); err != nil {
+			return err
+		}
 	}
 	if resp.Seq, err = appendMessage(ctx, tx, now, room.ID, newMessage{Kind: cockpitapi.MessageKindOwner, Author: cockpitapi.OwnerMention,
 		ClientID: in.ID, Body: in.Text, Mentions: plan.Stored}); err != nil {
@@ -445,6 +461,9 @@ func applySend(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects, in *
 		}
 	}
 	if _, err := startTurns(ctx, tx, now, fx, room.ID, plan, resp.Seq, true); err != nil {
+		return err
+	}
+	if err := discussionTurns(ctx, tx, now, fx, room.ID, cockpitapi.OwnerMention, resp.Seq); err != nil {
 		return err
 	}
 	fx.room(room.ID)
@@ -498,7 +517,7 @@ func wakeAll(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects, room s
 	}
 	woken, folded := 0, 0
 	for _, h := range all.reach {
-		q, err := queueTurn(ctx, tx, now, queueIn{Room: room, Seat: h, Trigger: cockpitapi.TurnTriggerMention, TriggerSeq: seq, ByOwner: true, Quiet: true})
+		q, err := queueTurn(ctx, tx, now, fx, queueIn{Room: room, Seat: h, Trigger: cockpitapi.TurnTriggerMention, TriggerSeq: seq, ByOwner: true, Quiet: true})
 		if err != nil {
 			return err
 		}
@@ -554,7 +573,7 @@ func applyForceTurn(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects,
 	} else if !ok || !mem.active() {
 		return conflict("@"+in.Seat+" is not in the room", "add it first")
 	}
-	q, err := queueTurn(ctx, tx, now, queueIn{Room: room.ID, Seat: in.Seat, Trigger: cockpitapi.TurnTriggerOwner, ByOwner: true})
+	q, err := queueTurn(ctx, tx, now, fx, queueIn{Room: room.ID, Seat: in.Seat, Trigger: cockpitapi.TurnTriggerOwner, ByOwner: true})
 	switch {
 	case err != nil:
 		return err
@@ -571,7 +590,8 @@ func applyForceTurn(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects,
 
 // applyPause is the action pause: on pauses the room (it records messages and starts no
 // turn; its queued turns are cancelled, a running one goes on), off resumes it (nothing
-// starts). A room that is in the state asked for answers 2xx; a closed room is 409.
+// starts). Pausing ends the room's discussion (contract 1.8). A room that is in the
+// state asked for answers 2xx; a closed room is 409.
 func applyPause(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects, in *cockpitapi.RoomOwnerRequest, resp *cockpitapi.RoomOwnerResponse) error {
 	room, err := roomFor(ctx, tx, now, fx, in.Room, true)
 	if err != nil {
@@ -586,6 +606,12 @@ func applyPause(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects, in 
 		return nil
 	}
 	fx.room(room.ID)
+	if want == cockpitapi.RoomStatusPaused && discussionOn(room.Disc, now) {
+		// Pausing ends the discussion; resuming starts none.
+		if err := endDiscussion(ctx, tx, now, fx, room.ID, cockpitapi.DiscussionEndedPaused); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.ExecContext(ctx, `UPDATE rooms_rooms SET status = ? WHERE id = ?`, want, room.ID); err != nil {
 		return err
 	}
@@ -598,7 +624,8 @@ func applyPause(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects, in 
 // applyClose is the action close: the room is closed for good and takes nothing more.
 // Its queued turns are cancelled and its running ones end (a seat cannot post to a
 // closed room), as replied or silent by what the seat posted since they started; the transcript and the latest brief stay readable. Its
-// pending and open invites are revoked. A closed room answers 2xx.
+// pending and open invites are revoked, and its discussion ends with no line of its
+// own (contract 1.8). A closed room answers 2xx.
 func applyClose(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects, in *cockpitapi.RoomOwnerRequest, resp *cockpitapi.RoomOwnerResponse) error {
 	room, err := roomFor(ctx, tx, now, fx, in.Room, false)
 	if err != nil {
@@ -609,6 +636,12 @@ func applyClose(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects, in 
 		return nil
 	}
 	fx.room(room.ID)
+	if discussionOn(room.Disc, now) {
+		// Closing ends the discussion, with no line of its own.
+		if err := endDiscussion(ctx, tx, now, fx, room.ID, cockpitapi.DiscussionEndedClosed); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.ExecContext(ctx, `UPDATE rooms_rooms SET status = 'closed', closed_at = ? WHERE id = ?`, stamp(now), room.ID); err != nil {
 		return err
 	}
