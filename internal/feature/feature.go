@@ -12,6 +12,7 @@ package feature
 
 import (
 	"context"
+	"database/sql"
 	"io/fs"
 	"log/slog"
 	"time"
@@ -123,4 +124,71 @@ type Feature struct {
 	// Migrations holds NNNN_name.sql files at its root, numbered from 0001
 	// within this feature; nil when the feature has no tables.
 	Migrations fs.FS
+	// Retention is what this feature's tables age out, nil when nothing does.
+	// The lane writes the rule on its own tables; internal/retention runs it
+	// (the server's timer and ops-cockpit prune) only for a kind the operator
+	// gave an age.
+	Retention *Retention
+}
+
+// Querier reads. *store.DB and *sql.Tx are both one.
+type Querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// Retention is one kind of data that ages out: the rule of which rows are
+// old and no longer live, written by the lane that owns them.
+type Retention struct {
+	// Kind is the setting's name (internal/config: --retain-<kind>-days).
+	Kind string
+	// Unit names what Tally.Rows counts, for the operator ("finished
+	// messages", "entries", "closed rooms").
+	Unit string
+	// Kept names what Tally.Kept counts ("open messages"); "" for a kind that
+	// never keeps an old row.
+	Kept string
+	// Survey counts, reading only, what Prune would remove with this cutoff,
+	// and in Tally.Kept what is older than the cutoff but kept because it is
+	// still live.
+	Survey func(ctx context.Context, q Querier, cutoff time.Time) (Tally, error)
+	// Prune removes, in tx, at most limit rows of what Survey counts, oldest
+	// first, and returns what it removed. A Tally with no rows removed means
+	// nothing is left to remove.
+	Prune func(ctx context.Context, tx *sql.Tx, cutoff time.Time, limit int) (Tally, error)
+}
+
+// Tally is what one kind removes, or would remove.
+type Tally struct {
+	// Rows counts the units the kind ages out (messages, entries, rooms).
+	Rows int64
+	// Inside counts the rows removed with them (a room's messages, turns,
+	// members and so on); 0 for a kind whose unit is one row.
+	Inside int64
+	// Bytes is the size of the stored text in them (bodies, subjects,
+	// summaries, briefs), not counting indexes or the rest of the row.
+	Bytes int64
+	// Oldest and Newest are the ages of the oldest and newest unit, by the
+	// time the rule compares; zero when Rows is 0.
+	Oldest, Newest time.Time
+	// Kept counts units older than the cutoff that stay because they are
+	// still live (Survey only).
+	Kept int64
+}
+
+// Empty reports that the tally removed nothing.
+func (t Tally) Empty() bool { return t.Rows == 0 && t.Inside == 0 }
+
+// Add adds o to t; Oldest and Newest widen to cover both.
+func (t *Tally) Add(o Tally) {
+	t.Rows += o.Rows
+	t.Inside += o.Inside
+	t.Bytes += o.Bytes
+	t.Kept += o.Kept
+	if !o.Oldest.IsZero() && (t.Oldest.IsZero() || o.Oldest.Before(t.Oldest)) {
+		t.Oldest = o.Oldest
+	}
+	if !o.Newest.IsZero() && (t.Newest.IsZero() || o.Newest.After(t.Newest)) {
+		t.Newest = o.Newest
+	}
 }

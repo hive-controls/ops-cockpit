@@ -26,7 +26,7 @@ func TestWiringOrderIsFixed(t *testing.T) {
 	for _, f := range features(stream.New(), session.New(config.Config{})) {
 		names = append(names, f.Name)
 	}
-	if got := strings.Join(names, ","); got != "session,bus,memory,nodes,rooms,stream" {
+	if got := strings.Join(names, ","); got != "session,bus,memory,nodes,rooms,stream,retention" {
 		t.Fatalf("wiring order %s", got)
 	}
 }

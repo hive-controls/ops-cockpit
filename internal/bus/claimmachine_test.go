@@ -152,7 +152,7 @@ func TestRowsClaimedBeforeTheMigrationHaveNoMachine(t *testing.T) {
 	if got := query(`SELECT group_concat(seq) FROM (SELECT seq FROM bus_messages ORDER BY seq)`); got != "7,9" {
 		t.Errorf("seq after the migration: %s, want 7,9", got)
 	}
-	if got := query(`SELECT group_concat(name) FROM (SELECT name FROM sqlite_master WHERE tbl_name = 'bus_messages' AND type = 'index' AND sql IS NOT NULL ORDER BY name)`); got != "bus_messages_open,bus_messages_open_project,bus_messages_project,bus_messages_project_status,bus_messages_status" {
+	if got := query(`SELECT group_concat(name) FROM (SELECT name FROM sqlite_master WHERE tbl_name = 'bus_messages' AND type = 'index' AND sql IS NOT NULL ORDER BY name)`); got != "bus_messages_finished_age,bus_messages_open,bus_messages_open_project,bus_messages_project,bus_messages_project_status,bus_messages_status" {
 		t.Errorf("indexes after the migration: %s", got)
 	}
 	if got := query(`SELECT count(*) FROM sqlite_master WHERE instr(sql, 'bus_messages_old') > 0`); got != "0" {

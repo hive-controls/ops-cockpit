@@ -237,13 +237,11 @@
 //
 // # Retention
 //
-// There is no pruning. Every message is kept forever: rows, bodies (up to
-// 64 KiB) and their five indexes grow with traffic. The kit's own local
-// store purges done and failed messages older than a cutoff
-// (MessageStore.PurgeExpired); the proposed rule here is the same, run by an
-// operator subcommand: delete done and failed messages whose completed_at is
-// older than N days (default 90), and report, never delete, unread or
-// in_progress ones older than M days.
+// Off by default: every message is kept for ever. With --retain-bus-days N
+// (internal/config), a done or failed message is deleted N days after its
+// completed_at, by the server's hourly pass or ops-cockpit prune
+// (internal/retention); an unread or in_progress one never is. retention.go
+// is the exact rule, and says what a resend of a deleted message does.
 package bus
 
 import (
@@ -273,6 +271,7 @@ func newFeature(now func() time.Time, opts ...option) feature.Feature {
 		Capabilities: func() []string { return []string{cockpitapi.CapabilityBus} },
 		Register:     func(rt *httpapi.Router, d feature.Deps) { register(rt, d, now, opts...) },
 		Migrations:   migrationsFS(),
+		Retention:    retention(),
 	}
 }
 

@@ -84,8 +84,11 @@
 //
 // # Retention
 //
-// None in step 3: entries are never deleted or expired. See the lane's
-// README section for what grows and the proposed rule.
+// Off by default: entries are never deleted. With --retain-memory-days N
+// (internal/config), an entry is deleted N days after updated_ms, the time the
+// server last stored a change to it, by the server's hourly pass or
+// ops-cockpit prune (internal/retention). retention.go is the exact rule, and
+// says what a push of a deleted entry does.
 package memory
 
 import (
@@ -180,6 +183,7 @@ func newFeature(now func() time.Time, t tuning) feature.Feature {
 			rt.HandleFunc("GET "+cockpitapi.RouteMemory+"/{id}", auth.RequireRead, h.get)
 		},
 		Migrations: migrationsFS(),
+		Retention:  retention(),
 	}
 }
 

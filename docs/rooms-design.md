@@ -143,7 +143,7 @@ Detail members carry `state`, `state_detail`, `doing`, `doing_at`, `busy_until`,
 
 ### 3.7 Limits and retention
 
-Caps: 200 open rooms, 50 members per room, 500 seats, 8 acting mentions per message, 50 active pins per room; `read` returns the brief and the last 30 unread messages (the skipped count is reported). Sizes are in §4.3. Nothing is pruned: closed rooms, messages and turns are kept, as the bus keeps its messages. An operator prune command does not exist yet.
+Caps: 200 open rooms, 50 members per room, 500 seats, 8 acting mentions per message, 50 active pins per room; `read` returns the brief and the last 30 unread messages (the skipped count is reported). Sizes are in §4.3. By default nothing is pruned: closed rooms, messages and turns are kept. With `--retain-rooms-days N` a closed room is deleted whole N days after it closed, unless something in it still waits on the owner (a queued or running turn, an open ask, a failed turn not dismissed, a pending or open invite); open and paused rooms are never pruned (`internal/rooms/retention.go`, [deployment.md](deployment.md#retention)). The kit's janitor copies a closed room's brief into local memory when it reads the closed rooms; the 7-day minimum age leaves a machine a week to do that.
 
 ---
 

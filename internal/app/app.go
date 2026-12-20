@@ -9,11 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
+	"time"
 
 	"github.com/hive-controls/ops-cockpit/internal/auth"
 	"github.com/hive-controls/ops-cockpit/internal/config"
 	"github.com/hive-controls/ops-cockpit/internal/feature"
 	"github.com/hive-controls/ops-cockpit/internal/nodes"
+	"github.com/hive-controls/ops-cockpit/internal/retention"
 	"github.com/hive-controls/ops-cockpit/internal/server"
 	"github.com/hive-controls/ops-cockpit/internal/session"
 	"github.com/hive-controls/ops-cockpit/internal/store"
@@ -55,13 +58,34 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger, version strin
 	if err != nil {
 		return err
 	}
+	// Retention: record the ages (an "off" kind as 0) so ops-cockpit prune can
+	// say what this server does, then run its timer, which does nothing when
+	// every kind is off. It ends with ctx and is waited for before the store
+	// closes. The record is a report: a database too busy to take it is logged
+	// and the server serves (the start-up log line still says the ages).
+	kinds := retention.Kinds(feats)
+	if err := retention.RecordSettings(ctx, db, kinds, cfg.Retention, time.Now()); err != nil {
+		log.Warn("could not record the retention settings; ops-cockpit prune shows the previous record", "err", err)
+	}
+	var timers sync.WaitGroup
+	defer timers.Wait()
+	runCtx, stopTimers := context.WithCancel(ctx)
+	defer stopTimers()
+	timers.Go(func() { retention.Run(runCtx, db, kinds, cfg.Retention, log, retention.Options{}) })
+
 	versions, _ := store.Versions(ctx, db)
 	log.Info("starting", "version", version, "contract", cockpitapi.ContractVersion, "mode", cfg.Mode,
 		"listen", cfg.Listen, "tls", cfg.TLS(), "behind_tls_proxy", cfg.BehindTLSProxy,
 		"schema", versions, "capabilities", srv.Capabilities(),
 		"read_token", tierState(static, auth.KindRead), "machine_token", tierState(static, auth.KindMachine),
-		"admin_token", tierState(static, auth.KindAdmin))
+		"admin_token", tierState(static, auth.KindAdmin), "retention", retention.Describe(kinds, cfg.Retention))
 	return srv.ListenAndServe(ctx)
+}
+
+// RetentionKinds are the retention rules of every feature, in the feature
+// list's order; ops-cockpit prune runs them.
+func RetentionKinds() []feature.Retention {
+	return retention.Kinds(features(stream.New(), session.New(config.Config{})))
 }
 
 // newDeps builds the one feature.Deps every feature's Register receives. It is

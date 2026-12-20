@@ -176,6 +176,7 @@ func newFeature(now func() time.Time, opts ...option) feature.Feature {
 		Capabilities: func() []string { return slices.Clone(capabilities) },
 		Register:     func(rt *httpapi.Router, d feature.Deps) { register(rt, d, now, opts...) },
 		Migrations:   migrationsFS(),
+		Retention:    retention(),
 	}
 }
 

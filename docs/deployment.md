@@ -143,6 +143,37 @@ Tested in the test suite: a backup taken while the server writes, and restores i
 - **Fallback:** stop the server, copy the whole data directory, start it. Never copy the files while the server runs: committed rows may still be only in the `-wal`.
 - How often, and where the copies go, is up to you.
 
+## Retention
+
+By default the server keeps everything for ever, and an upgrade deletes nothing. Retention starts only when you give a kind of data an age, in whole days, with the same flag-or-variable pattern as every other setting:
+
+| Flag | Variable | Removes |
+|---|---|---|
+| `--retain-bus-days N` | `OPS_COCKPIT_RETAIN_BUS_DAYS` | a finished (`done` or `failed`) bus message, N days after it finished |
+| `--retain-memory-days N` | `OPS_COCKPIT_RETAIN_MEMORY_DAYS` | a memory entry, N days after the server last stored a change to it |
+| `--retain-rooms-days N` | `OPS_COCKPIT_RETAIN_ROOMS_DAYS` | a closed room with everything in it (transcript, asks, pins, reactions, turns, members, invites), N days after it closed |
+
+`0` (the default) keeps that kind for ever. Any other age is at least 7 days and at most 3650; a shorter one is refused at start-up. Seven days is seven times the longest time window in the wire contract (24 hours: a bus lease, an invite, a request, a silent seat), so a machine that is away for a week loses nothing it has not seen.
+
+**What is never removed**, whatever its age: an unread or in-progress bus message; an open or paused room; a closed room in which something still waits (a queued or running turn, an open ask, a failed turn not yet dismissed, a pending or open invite: dismiss them in the room to let it go); seats, tokens, node inventories and room requests. Ages are the server's own times, never a date a machine sent.
+
+**What a machine sees afterwards.** Memory is kept on each machine first, so a removed entry is still on the machine that wrote it; if that machine edits the entry, its next push stores it again as a new entry with a fresh age. A removed bus message sent again (only an outbox that never saw the server's answer does that) is stored once more as unread. A seat's read of a removed room is `404`. An open page in the web app shows removed rows until it reloads them.
+
+**Look first, back up, then turn it on:**
+
+```sh
+ops-cockpit backup ~/cockpit-before-retention.db --data-dir <dir>                  # a copy to go back to
+ops-cockpit prune --dry-run --data-dir <dir> --retain-bus-days 90 --retain-rooms-days 180
+```
+
+The dry run removes nothing. Per kind it prints how many rows would go (for rooms: rooms, and the rows inside them), the bytes of text in them, the oldest and newest date among them, and what is older than the age but kept because it is still live. It also prints the ages the running server recorded when it last started and what its last pass removed. `ops-cockpit prune` without `--dry-run` runs one pass by hand. It takes the same flags and variables as `serve`, so a service's environment file gives both the same ages; it may run while the server runs (same OS user, same data directory).
+
+**After an import of old data**, run the dry run before you turn retention on or restart a server that has it on. Ages come only from the server's own columns (when a message finished, when an entry last changed, when a room closed): rows imported with their original dates in those columns are all older than the age at once, and the first pass removes them.
+
+**The running server** makes a pass 5 minutes after it starts and then every hour, in batches of at most 200 rows. Each batch is one short write transaction that waits its turn with the requests, so the server never holds the write lock for long. A crash or a stop in the middle rolls back the open batch only; the next pass goes on. Each pass writes one log line with the counts per kind (`"msg":"retention pass"`), and the start-up line says `retention` per kind (`bus=90d memory=off rooms=180d`). The web app does not show retention yet: the wire contract has no field for it.
+
+**Space.** SQLite reuses the space of removed rows for new ones; the database file does not get smaller. To shrink it, stop the server, write a backup (`ops-cockpit backup` writes a compact copy) and restore it as described above.
+
 ## Upgrades
 
 Back up, stop the server, replace the binary, start it. Migrations run at start-up and are forward-only. An older binary refuses a database newer than it knows and says so, so going back means restoring the backup taken before the upgrade. A server and a machine's `opskit` agree through the contract version in `GET /v1/meta`; a minor version adds things and removes nothing. Upgrade the server first when a new `opskit` needs a newer contract. **Tested:** migrating a database written by an older version, and the refusal of a newer one (both in the test suite).
@@ -151,7 +182,7 @@ Back up, stop the server, replace the binary, start it. Migrations run at start-
 
 Measured on a Windows workstation, idle after use by one machine: the server's working set about 19 MiB, private memory about 53 MiB, 15 threads; the data directory about 370 KiB (database 124 KiB, `-wal` 213 KiB, `-shm` 32 KiB, two 44-byte keys). The machine's `opskit daemon run` was about 26 MiB.
 
-Nothing is deleted on its own: bus messages, memory entries and room transcripts accumulate. Memory measured about 19 MiB per 10,000 entries, including its search index. Watch the disk.
+Unless you set retention (above), nothing is deleted on its own: bus messages, memory entries and room transcripts accumulate. Memory measured about 19 MiB per 10,000 entries, including its search index. Watch the disk.
 
 ## Limits and advice
 
@@ -161,7 +192,7 @@ Nothing is deleted on its own: bus messages, memory entries and room transcripts
 - Use per-machine tokens, never the shared machine token, and keep the admin token off every computer where agents run.
 - The machine is the boundary. Agent sessions on one machine are not separated from each other: any of them can act as any seat of that machine and as that machine on the bus.
 - On the bus, any machine can claim a message and complete one that nobody claimed. A live claim can be completed or released only by the machine that made it, and a finished message released only by the machine that finished it; a claim whose lease has passed can be released by anyone. `from_agent` and `from_project` are the sender's own words; only the stamped machine is checked.
-- There is no write quota per machine and no automatic deletion. A machine that misbehaves can fill the disk: watch it, and revoke that machine's token.
+- There is no write quota per machine, and nothing is deleted unless you set retention. A machine that misbehaves can fill the disk: watch it, and revoke that machine's token.
 - Plain HTTP only on loopback or behind a TLS front. Behind a front, set `--behind-tls-proxy` and make the front append `X-Forwarded-For`.
 - On Windows, keep the data directory under the server account's user profile.
 

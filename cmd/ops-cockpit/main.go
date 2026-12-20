@@ -47,6 +47,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return runNodes(ctx, args[1:], getenv, stdout, stderr)
 	case "backup":
 		return runBackup(ctx, args[1:], getenv, stdout, stderr)
+	case "prune":
+		return runPrune(ctx, args[1:], getenv, stdout, stderr)
 	case "version", "--version", "-v":
 		fmt.Fprintf(stdout, "ops-cockpit %s (%s %s) contract %s\n", version, commit, date, cockpitapi.ContractVersion)
 		return 0
@@ -71,6 +73,7 @@ Commands:
   token      Issue, list and revoke per-machine tokens (ops-cockpit token help)
   nodes      Forget a machine's stored inventory (ops-cockpit nodes help)
   backup     Write a consistent copy of the database, while the server runs (ops-cockpit backup help)
+  prune      Remove old data by the retention ages, or look first with --dry-run (ops-cockpit prune -h)
   version    Print version and wire-contract version`)
 }
 

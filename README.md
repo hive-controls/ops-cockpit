@@ -139,7 +139,7 @@ In PowerShell: `$env:COCKPIT_READ_TOKEN = Get-Content ~\cockpit\read-token; $env
 
 ## Where next
 
-- [docs/deployment.md](docs/deployment.md): several machines over a private network or the internet, TLS, running as a service, backups, tokens, upgrades.
+- [docs/deployment.md](docs/deployment.md): several machines over a private network or the internet, TLS, running as a service, backups, retention (off by default: `ops-cockpit prune --dry-run` shows what an age would remove), tokens, upgrades.
 - [docs/reference.md](docs/reference.md): every setting, route and limit, and how sign-in, machine tokens, the board, the bus and memory behave.
 - [docs/rooms-design.md](docs/rooms-design.md): how rooms, turns, invites and leads work.
 - [SECURITY.md](SECURITY.md): what the server protects and what it does not, and how to report a vulnerability.

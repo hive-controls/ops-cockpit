@@ -5,6 +5,7 @@ import (
 	"github.com/hive-controls/ops-cockpit/internal/feature"
 	"github.com/hive-controls/ops-cockpit/internal/memory"
 	"github.com/hive-controls/ops-cockpit/internal/nodes"
+	"github.com/hive-controls/ops-cockpit/internal/retention"
 	"github.com/hive-controls/ops-cockpit/internal/rooms"
 	"github.com/hive-controls/ops-cockpit/internal/session"
 	"github.com/hive-controls/ops-cockpit/internal/stream"
@@ -20,5 +21,6 @@ func features(st *stream.Stream, sess *session.Service) []feature.Feature {
 		nodes.Feature(),
 		rooms.Feature(),
 		st.Feature(),
+		retention.Feature(),
 	}
 }
