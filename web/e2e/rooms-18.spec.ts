@@ -160,6 +160,42 @@ test("a discussion: the person starts it here, sees it next to Send, writes, ext
   expect(await csp.violations()).toEqual([]);
 });
 
+test("a short discussion: 5 and 10 minutes are choices, the control fits a phone, and the server takes the shortest", async ({ page }) => {
+  test.setTimeout(120_000);
+  const room = await makeRoom("Quick talk", ["scout", "ranger"]);
+  await open(page, `/rooms/${room}`);
+  await tap(page, startButton(page));
+  const dlg = page.getByRole("dialog", { name: "Start a discussion?" });
+  const length = dlg.getByRole("combobox", { name: "How long, from now" });
+  expect(await length.locator("option").evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value))).toEqual(["5", "10", "15", "30", "60", "90", "120"]);
+  expect(await length.inputValue()).toBe("30"); // the choice at the start is unchanged
+  // A phone's 360 px (WebKit runs as an iPhone): the control is on screen, and a 44 px target where the pointer is a finger.
+  if (!isWebKit(page)) await page.setViewportSize(PHONE);
+  const fit = await length.boundingBox();
+  expect(fit, "the length control is on screen").not.toBeNull();
+  expect(fit!.x).toBeGreaterThanOrEqual(0);
+  expect(fit!.x + fit!.width).toBeLessThanOrEqual(PHONE.width);
+  expect(fit!.height).toBeGreaterThanOrEqual(isWebKit(page) ? 44 : 40);
+  const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(over, "the dialog overflows sideways").toBeLessThanOrEqual(0);
+  await length.selectOption("5");
+  const asked = Date.now();
+  await tap(page, dlg.getByRole("button", { name: "Start discussion" }));
+  await expect(dlg).toBeHidden();
+  await expect(state(page)).toContainText("Discussion until");
+  const until = Date.parse((await detail(room)).room.discussion.until);
+  expect(until - asked, "started for 5 minutes").toBeGreaterThan(4 * 60_000);
+  expect(until - asked).toBeLessThan(5 * 60_000 + 30_000);
+  // At 5 minutes it ends by its time, before the 15 minutes away from the keyboard: the dialog says only the time.
+  await tap(page, state(page));
+  const details = page.getByRole("dialog", { name: "Discussion on" });
+  await expect(details.getByTestId("discussion-detail")).toContainText("0 of 60 turns used.");
+  await tap(page, details.getByRole("button", { name: "End discussion" }));
+  await tap(page, details.getByRole("button", { name: "Confirm end" }));
+  await expect(page.getByRole("dialog", { name: "Discussion ended" })).toBeVisible();
+  expect((await detail(room)).room.discussion.ended_reason).toBe("off");
+});
+
 /**
  * The height the messages get on a phone: from the bottom of what sticks at the top (the shell's header, the room's name
  * line) to the top of what sticks at the bottom (the dock, the navigation), with the room at its newest message.
@@ -282,7 +318,7 @@ test("a shown name: set from the roster, a refusal in the server's words, cleare
   await page.goto(`/rooms/${room}`);
   await expect(sysnote(page, "@scout is now shown as reader (mention it as @scout)")).toBeVisible();
   await box(page).fill("@reader could you look? ");
-  await expect(effect(page)).toContainText("Reader is the shown name of @scout: write @scout to wake it.");
+  await expect(effect(page)).toContainText("reader is the shown name of @scout: write @scout to wake it.");
 
   // Clear it.
   await page.goto(seats);
@@ -310,4 +346,18 @@ test("@all: the preview counts the seats it wakes first and names the muted one;
   const turns = (await detail(room)).turns ?? [];
   expect(turns.map((t: { seat: string }) => t.seat).sort()).toEqual(["ranger", "scout"]);
   expect(await csp.violations()).toEqual([]);
+});
+
+test("@here: the preview and the server's line name the word the owner typed", async ({ page }) => {
+  test.setTimeout(180_000);
+  const room = await makeRoom("Here", ["scout", "ranger"]);
+  await open(page, `/rooms/${room}`);
+  await box(page).fill("@here please post your status");
+  await expect(effect(page)).toContainText("@here wakes 2 seats.");
+  await expect(effect(page)).not.toContainText("@all");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.locator("article.msg", { hasText: "please post your status" })).toBeVisible();
+  await expect(sysnote(page, "@here from the owner: waking 2 seats")).toBeVisible();
+  await box(page).fill("@here and @all once more");
+  await expect(effect(page)).toContainText("@all wakes");
 });

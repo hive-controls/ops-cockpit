@@ -357,24 +357,27 @@ export function effectLine(i: EffectInput): EffectView {
   const whole = (t: string) => byHandle.has(t) || byAlias.has(t) || (!!i.all && (t === AllMention || t === HereMention));
   if (typing !== undefined && !whole(typing)) handles = handles.filter((h) => h !== typing);
   // The owner's @all (or @here) is not a seat: it is neither a mention that counts against the limit nor an unknown name.
-  const everyone = !!i.all && handles.some((h) => h === AllMention || h === HereMention);
+  // The word the owner typed is the word the preview uses; both in one text read "@all".
+  const everyoneWord = !i.all ? undefined : handles.includes(AllMention) ? AllMention : handles.includes(HereMention) ? HereMention : undefined;
+  const everyone = everyoneWord !== undefined;
   if (i.all) handles = handles.filter((h) => h !== AllMention && h !== HereMention);
   const acting = handles.slice(0, RoomMaxMentions);
   const reached = everyone ? i.members.filter(reachable) : [];
   const starts: SeatInfo[] = [];
-  const notes: string[] = [];
+  // A note that starts with a name (a handle or a shown name) keeps that name as written: only the other notes get a capital.
+  const notes: { text: string; named?: boolean }[] = [];
   for (const h of acting) {
     const seat = byHandle.get(h);
     const shown = seat ? undefined : byAlias.get(h);
-    if (shown) notes.push(`${h} is the shown name of @${shown.handle}: write @${shown.handle} to wake it`);
-    else if (!seat) notes.push(`@${h} is not in this room`);
+    if (shown) notes.push({ text: `${h} is the shown name of @${shown.handle}: write @${shown.handle} to wake it`, named: true });
+    else if (!seat) notes.push({ text: `@${h} is not in this room`, named: true });
     else if (everyone) continue; // @all names it already: reached, or among those it cannot wake
-    else if (seat.state === SeatStateMuted) notes.push(`@${seat.handle} is muted`);
-    else if (seat.state === SeatStateEmpty) notes.push(`@${seat.handle} has no session to wake`);
-    else if (hasTurn(seat)) notes.push(`@${seat.handle} already has a turn waiting`);
+    else if (seat.state === SeatStateMuted) notes.push({ text: `@${seat.handle} is muted`, named: true });
+    else if (seat.state === SeatStateEmpty) notes.push({ text: `@${seat.handle} has no session to wake`, named: true });
+    else if (hasTurn(seat)) notes.push({ text: `@${seat.handle} already has a turn waiting`, named: true });
     else starts.push(seat);
   }
-  if (handles.length > RoomMaxMentions) notes.push(`only the first ${RoomMaxMentions} mentions count`);
+  if (handles.length > RoomMaxMentions) notes.push({ text: `only the first ${RoomMaxMentions} mentions count` });
   const parts: string[] = [];
   if (i.paused) parts.push("The room is paused: your message is recorded and no seat takes a turn.");
   else if (everyone) {
@@ -382,7 +385,7 @@ export function effectLine(i: EffectInput): EffectView {
     const waiting = reached.filter(hasTurn);
     const woken = reached.filter((s) => !hasTurn(s));
     starts.push(...woken);
-    parts.push(`@all wakes ${woken.length === 0 ? "no seat" : seatsWord(woken.length)}${waiting.length > 0 ? `; ${waiting.length} already ${waiting.length === 1 ? "has" : "have"} a turn waiting` : ""}.`);
+    parts.push(`@${everyoneWord} wakes ${woken.length === 0 ? "no seat" : seatsWord(woken.length)}${waiting.length > 0 ? `; ${waiting.length} already ${waiting.length === 1 ? "has" : "have"} a turn waiting` : ""}.`);
     const cannot = i.members.filter((s) => !reachable(s)).map((s) => `@${s.handle} (${s.state === SeatStateMuted ? "muted" : "no session"})`);
     if (cannot.length > 0) parts.push(`Not woken: ${cannot.join(", ")}.`);
   } else if (i.discussion) {
@@ -395,7 +398,10 @@ export function effectLine(i: EffectInput): EffectView {
     starts.push(...others);
   } else if (starts.length === 0) parts.push("No seat will take a turn.");
   else parts.push(`${joinWords(starts.map(seatWords))} ${starts.length === 1 ? "takes" : "take"} a turn.`);
-  if (notes.length > 0) parts.push(`${notes.join("; ")}.`.replace(/^./, (c) => c.toUpperCase()));
+  if (notes[0]) {
+    const text = notes.map((n) => n.text).join("; ");
+    parts.push(`${notes[0].named ? text : text.replace(/^./, (c) => c.toUpperCase())}.`);
+  }
   if (i.budget !== undefined && i.used !== undefined && !(i.discussion && !i.paused)) {
     parts.push(`Seat turns: ${Math.max(0, i.budget - i.used)} of ${i.budget} left now; sending sets them back to ${i.budget}.`);
   }
@@ -431,7 +437,7 @@ export function seatName(s: Pick<SeatInfo, "handle" | "alias">, aliases: boolean
 // ---- timed discussions (contract 1.8, rooms.discussion) -----------------------------------------
 
 /** The lengths a discussion can be started or set to, in minutes: a few choices, none above the server's limit. */
-export const DISCUSSION_MINUTES = [15, 30, 60, 90, 120].filter((m) => m <= RoomMaxDiscussionMinutes);
+export const DISCUSSION_MINUTES = [5, 10, 15, 30, 60, 90, 120].filter((m) => m <= RoomMaxDiscussionMinutes);
 export const DEFAULT_DISCUSSION_MINUTES = 30;
 export const DISCUSSION_MAX_TURNS = RoomMaxDiscussionTurns;
 export const DISCUSSION_AWAY_MINUTES = RoomDiscussionAwayMinutes;

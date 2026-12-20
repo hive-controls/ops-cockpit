@@ -95,7 +95,7 @@ describe("with the fixture clock", () => {
       expect(effect().textContent).toMatch(/What sending does: @all wakes 3 seats\. Not woken: @delta \(no session\), @epsilon \(muted\)\./);
       // @here is the same; the explicit mentions it reaches add nothing, and the 8-mention limit does not count it.
       fireEvent.change(composer(), { target: { value: "@here @alpha @ghost hi" } });
-      expect(effect()).toHaveTextContent("@all wakes 3 seats. Not woken: @delta (no session), @epsilon (muted). @ghost is not in this room.");
+      expect(effect()).toHaveTextContent("@here wakes 3 seats. Not woken: @delta (no session), @epsilon (muted). @ghost is not in this room.");
     });
 
     it("a seat that already has a turn waiting is counted apart, as the server's line counts it", async () => {
@@ -129,7 +129,7 @@ describe("with the fixture clock", () => {
       roomsNet(fake, ROOMS_18_META);
       await openRoom();
       fireEvent.change(composer(), { target: { value: "@loader please look " } });
-      expect(effect()).toHaveTextContent("No seat will take a turn. Loader is the shown name of @alpha: write @alpha to wake it.");
+      expect(effect()).toHaveTextContent("No seat will take a turn. loader is the shown name of @alpha: write @alpha to wake it.");
       const u = user();
       await u.clear(composer());
       await u.type(composer(), "@loa");
@@ -186,7 +186,7 @@ describe("with the fixture clock", () => {
       const dlg = screen.getByRole("dialog", { name: "Start a discussion?" });
       expect(dlg).toHaveTextContent("It is limited so that seats never talk for long without you: it also ends at 60 turns, or after 15 minutes without a message from you here.");
       const length = within(dlg).getByRole("combobox", { name: "How long, from now" });
-      expect([...(length as HTMLSelectElement).options].map((o) => o.value)).toEqual(["15", "30", "60", "90", "120"]);
+      expect([...(length as HTMLSelectElement).options].map((o) => o.value)).toEqual(["5", "10", "15", "30", "60", "90", "120"]);
       expect(ownerCalls(net, "discuss")).toHaveLength(0); // opening the dialog sends nothing
       await u.selectOptions(length, "60");
       await u.click(within(dlg).getByRole("button", { name: "Start discussion" }));

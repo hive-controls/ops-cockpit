@@ -68,6 +68,15 @@ func IsBusy(err error) bool {
 	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || store.IsBusy(err)
 }
 
+// ClientGone reports whether err is only the request's own context having been
+// cancelled: the client went away (or the server is shutting down) while the
+// request was being served. It is not a failure of the server or its database,
+// so it is not logged as one. An error that merely wraps context.Canceled while
+// the request's context is still live is not this: it is a failure like any other.
+func ClientGone(r *http.Request, err error) bool {
+	return errors.Is(err, context.Canceled) && errors.Is(r.Context().Err(), context.Canceled)
+}
+
 // WriteDatabaseError answers a request whose database work failed, the same
 // way for every lane: a busy database (IsBusy) is 503 with Retry-After
 // (WriteBusy); any other failure is a 500 that says nothing of what failed and

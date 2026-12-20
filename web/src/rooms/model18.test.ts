@@ -2,7 +2,7 @@
 // discussion's state as of a moment (with the end the server derives on read), its words, and how a seat is named.
 import { describe, expect, it } from "vitest";
 import type { RoomDiscussion, SeatInfo } from "../generated/cockpitapi";
-import { DISCUSSION_MINUTES, discussionEndWords, discussionLabel, discussionNextEnd, discussionOn, discussionOnWords, discussionView, effectLine, seatName, suggestMentions } from "./model";
+import { DEFAULT_DISCUSSION_MINUTES, DISCUSSION_MINUTES, discussionEndWords, discussionLabel, discussionNextEnd, discussionOn, discussionOnWords, discussionView, effectLine, seatName, suggestMentions } from "./model";
 
 const seat = (handle: string, state?: string, extra: Partial<SeatInfo> = {}): SeatInfo => ({ handle, model: "model-x", ...(state ? { state } : {}), ...extra });
 const members = [seat("alpha", "idle"), seat("beta", "idle"), seat("gamma", "muted"), seat("delta", "empty"), seat("eps", "waking"), seat("zeta", "unreachable")];
@@ -20,7 +20,13 @@ describe("@all in the preview (rooms.all)", () => {
     const e = effectLine({ ...base, all: true, text: "@all please read" });
     expect(e.text).toMatch(/^@all wakes 3 seats; 1 already has a turn waiting\. Not woken: @gamma \(muted\), @delta \(no session\)\. Seat turns:/);
     expect(e.starts).toEqual(["alpha", "beta", "zeta"]);
-    expect(effectLine({ ...base, all: true, text: "@here hi" }).text).toMatch(/^@all wakes 3 seats/);
+  });
+  it("names the word the owner typed: @here says @here, and a text with both says @all", () => {
+    expect(effectLine({ ...base, all: true, text: "@here hi" }).text).toMatch(/^@here wakes 3 seats/);
+    expect(effectLine({ ...base, all: true, text: "@here and @all hi" }).text).toMatch(/^@all wakes 3 seats/);
+    expect(effectLine({ ...base, all: true, text: "@all and @here hi" }).text).toMatch(/^@all wakes 3 seats/);
+    expect(effectLine({ ...base, all: true, text: "hi @here" }).text).toMatch(/^@here wakes 3 seats/);
+    expect(effectLine({ ...base, members: [seat("eps", "working")], all: true, text: "@here x" }).text).toMatch(/^@here wakes no seat; 1 already has a turn waiting\./);
   });
   it("a mention it reaches adds nothing, one it cannot reach is named once, an unknown one is still noted, and it is not one of the 8", () => {
     const e = effectLine({ ...base, all: true, text: "@alpha @gamma @ghost @all" });
@@ -45,11 +51,24 @@ describe("@all in the preview (rooms.all)", () => {
 describe("shown names (rooms.alias)", () => {
   const named = [seat("alpha", "idle", { alias: "loader" }), seat("beta", "idle")];
   it("a mention of a shown name wakes no one and says which handle to write", () => {
-    expect(effectLine({ ...base, members: named, alias: true, text: "@loader look " }).text).toMatch(/^No seat will take a turn\. Loader is the shown name of @alpha: write @alpha to wake it\./);
+    expect(effectLine({ ...base, members: named, alias: true, text: "@loader look " }).text).toMatch(/^No seat will take a turn\. loader is the shown name of @alpha: write @alpha to wake it\./);
     expect(effectLine({ ...base, members: named, alias: true, text: "@loader look " }).starts).toEqual([]);
-    expect(effectLine({ ...base, members: named, alias: true, text: "look @loader" }).text).toContain("Loader is the shown name of @alpha");
+    expect(effectLine({ ...base, members: named, alias: true, text: "look @loader" }).text).toContain("loader is the shown name of @alpha");
     // Without the capability: as before, a name that is not in the room.
     expect(effectLine({ ...base, members: named, text: "@loader look " }).text).toContain("@loader is not in this room");
+  });
+  it("a shown name is shown as written, also at the start of a sentence; other notes still start with a capital", () => {
+    const chair = [seat("coord", "idle", { alias: "chair" })];
+    const e = effectLine({ ...base, members: chair, alias: true, paused: true, budget: undefined, used: undefined, text: "@chair hi" });
+    expect(e.text).toBe("The room is paused: your message is recorded and no seat takes a turn. chair is the shown name of @coord: write @coord to wake it.");
+    // The same word as a sentence of its own: the text before it has no end to capitalise after.
+    const alone = effectLine({ ...base, members: chair, alias: true, text: "@chair @ghost " });
+    expect(alone.text).toContain("chair is the shown name of @coord: write @coord to wake it; @ghost is not in this room.");
+    // A note that is not about a name is a sentence like any other.
+    const many = Array.from({ length: 9 }, (_, i) => seat(`s${i}x`, "idle"));
+    expect(effectLine({ ...base, members: many, text: many.map((m) => `@${m.handle}`).join(" ") }).text).toContain("Only the first 8 mentions count.");
+    // A name that is not in the room is shown as typed, lower case kept.
+    expect(effectLine({ ...base, text: "@ghost hi " }).text).toContain("@ghost is not in this room.");
   });
   it("suggestions offer a seat by its shown name and write its handle", () => {
     expect(suggestMentions(named, "loa").map((s) => s.handle)).toEqual([]);
@@ -144,6 +163,8 @@ describe("a discussion's state as of a moment", () => {
     expect(discussionNextEnd(undefined, T0)).toBeUndefined();
   });
   it("offers a few lengths, none above the server's 120 minutes", () => {
-    expect(DISCUSSION_MINUTES).toEqual([15, 30, 60, 90, 120]);
+    expect(DISCUSSION_MINUTES).toEqual([5, 10, 15, 30, 60, 90, 120]);
+    expect(DEFAULT_DISCUSSION_MINUTES).toBe(30);
+    expect(DISCUSSION_MINUTES).toContain(DEFAULT_DISCUSSION_MINUTES);
   });
 });

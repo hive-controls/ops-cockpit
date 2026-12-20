@@ -236,6 +236,7 @@
       linear-gradient(-45deg, transparent 50%, currentcolor 50%) right 0.75rem center / 0.35rem 0.35rem no-repeat,
       var(--surface-base);
   }
+  @media (pointer: coarse) { select { min-height: var(--target-touch); } }
   input[type="checkbox"] { width: 1.5rem; height: 1.5rem; flex: none; accent-color: var(--accent-interactive); }
   .bus-filters { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-4); align-items: flex-start; margin-bottom: var(--space-3); }
   .bus-filters .field { min-width: min(12rem, 100%); }
