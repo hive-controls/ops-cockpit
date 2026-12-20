@@ -19,14 +19,14 @@ It is optional. `opskit` works fully on each machine without it, and a machine w
 
 ### Get the binary
 
-**From a release.** Download the archive for your platform and `checksums.txt` from the [v0.1.0 release](https://github.com/hive-controls/ops-cockpit/releases/tag/v0.1.0), check the archive against `checksums.txt`, and unpack it. On Linux or macOS these lines pick the archive for your system (`linux_amd64`, `linux_arm64`, `darwin_amd64` or `darwin_arm64`; Windows has `windows_amd64` as a `.zip`):
+**From a release.** Download the archive for your platform and `checksums.txt` from the [v0.2.0 release](https://github.com/hive-controls/ops-cockpit/releases/tag/v0.2.0), check the archive against `checksums.txt`, and unpack it. On Linux or macOS these lines pick the archive for your system (`linux_amd64`, `linux_arm64`, `darwin_amd64` or `darwin_arm64`; Windows has `windows_amd64` as a `.zip`):
 
 ```sh
 os=$(uname -s | tr '[:upper:]' '[:lower:]')        # linux or darwin
 arch=$(uname -m); case $arch in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; esac
-f=ops-cockpit_0.1.0_${os}_${arch}.tar.gz
-curl -fLO https://github.com/hive-controls/ops-cockpit/releases/download/v0.1.0/$f
-curl -fLO https://github.com/hive-controls/ops-cockpit/releases/download/v0.1.0/checksums.txt
+f=ops-cockpit_0.2.0_${os}_${arch}.tar.gz
+curl -fLO https://github.com/hive-controls/ops-cockpit/releases/download/v0.2.0/$f
+curl -fLO https://github.com/hive-controls/ops-cockpit/releases/download/v0.2.0/checksums.txt
 grep "$f" checksums.txt | sha256sum -c -          # macOS: grep "$f" checksums.txt | shasum -a 256 -c -
 tar -xzf "$f"                                      # ops-cockpit, LICENSE, README.md, THIRD_PARTY_NOTICES
 export PATH="$PWD:$PATH"                           # for this shell: the steps below call ops-cockpit by name
@@ -37,12 +37,12 @@ On Windows, in PowerShell:
 
 ```powershell
 $ProgressPreference = 'SilentlyContinue'   # Windows PowerShell 5.1 downloads very slowly with the progress bar
-$base = 'https://github.com/hive-controls/ops-cockpit/releases/download/v0.1.0'
-Invoke-WebRequest "$base/ops-cockpit_0.1.0_windows_amd64.zip" -OutFile ops-cockpit_0.1.0_windows_amd64.zip
+$base = 'https://github.com/hive-controls/ops-cockpit/releases/download/v0.2.0'
+Invoke-WebRequest "$base/ops-cockpit_0.2.0_windows_amd64.zip" -OutFile ops-cockpit_0.2.0_windows_amd64.zip
 Invoke-WebRequest "$base/checksums.txt" -OutFile checksums.txt
 $want = (Select-String -Path checksums.txt -Pattern 'windows_amd64.zip').Line.Split(' ')[0]
-if ((Get-FileHash ops-cockpit_0.1.0_windows_amd64.zip -Algorithm SHA256).Hash -ne $want) { throw 'checksum mismatch' }
-Expand-Archive ops-cockpit_0.1.0_windows_amd64.zip -DestinationPath ops-cockpit
+if ((Get-FileHash ops-cockpit_0.2.0_windows_amd64.zip -Algorithm SHA256).Hash -ne $want) { throw 'checksum mismatch' }
+Expand-Archive ops-cockpit_0.2.0_windows_amd64.zip -DestinationPath ops-cockpit
 $env:Path = "$PWD\ops-cockpit;$env:Path"   # for this session: the steps below call ops-cockpit by name
 ops-cockpit version
 ```

@@ -3,7 +3,7 @@ module github.com/hive-controls/ops-cockpit
 go 1.26.12
 
 require (
-	github.com/hive-controls/ops-kit v0.1.2-0.20261220055928-908d99438682
+	github.com/hive-controls/ops-kit v0.2.0
 	golang.org/x/sys v0.51.0
 	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.64.0
