@@ -17,6 +17,7 @@ import (
 // and still reach the last section the comment ends with.
 func TestLanePackageDocsAreIntact(t *testing.T) {
 	for _, c := range []struct{ name, last string }{
+		{"approvals", "# Logging"},
 		{"bus", "# Retention"},
 		{"memory", "# Retention"},
 		{"nodes", "# Known gaps"},

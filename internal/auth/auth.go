@@ -15,6 +15,13 @@
 //     client learns its token is bad (GET /v1/meta).
 //   - RequireRead, RequireMachine, RequireAdmin, RequireOwner: a credential of at least that
 //     tier is required. None or invalid: 401. Valid but too low: 403.
+//   - RequirePerson: a signed-in person and nothing else (the approval
+//     routes of contract 1.9 that decide). No bearer token of any tier
+//     satisfies it, the admin token included: a valid bearer is 403, an
+//     invalid one 401, no credential 401. A session cookie reaches it only
+//     on a state-changing method, where the session profile has already
+//     required the server's own Origin (403 without it), and the router
+//     refuses to register it for GET or HEAD.
 //
 // # Verifier outcomes
 //
@@ -112,10 +119,18 @@ const (
 	// admin token (the rooms owner actions). A cookie write still needs the
 	// server's Origin, which the session verifier checks before the router asks.
 	RequireOwner
+	// RequirePerson admits a human session only, never a bearer token of any
+	// tier (contract 1.9, the person tier of cockpitapi/approvals.go): every
+	// bearer token on an agent's machine can be read by its agents, so none
+	// may decide an approval. It is the one place that rule is checked; a
+	// handler never checks it again. A session reaches it only on a
+	// state-changing method (SatisfiesRequest), on which the session
+	// profile has required an Origin equal to the server's public origin.
+	RequirePerson
 )
 
 // Valid reports whether t is one of the declared tiers.
-func (t Tier) Valid() bool { return t >= Unauthenticated && t <= RequireOwner }
+func (t Tier) Valid() bool { return t >= Unauthenticated && t <= RequirePerson }
 
 // String names the tier for logs and error hints.
 func (t Tier) String() string {
@@ -132,6 +147,8 @@ func (t Tier) String() string {
 		return "admin"
 	case RequireOwner:
 		return "owner"
+	case RequirePerson:
+		return "person"
 	default:
 		return "invalid"
 	}
@@ -166,6 +183,8 @@ func (p Principal) Satisfies(t Tier) bool {
 		return p.Kind != KindHuman && p.Kind.rank() >= 3
 	case RequireOwner:
 		return p.Kind == KindAdmin || p.Kind == KindHuman
+	case RequirePerson:
+		return p.Kind == KindHuman
 	default:
 		return false
 	}
@@ -173,9 +192,16 @@ func (p Principal) Satisfies(t Tier) bool {
 
 // SatisfiesRequest is Satisfies for one request method; the router uses it.
 // It differs only for a human session, which satisfies RequireRead on GET and
-// HEAD alone: a state-changing method on a read-tier route is refused (403).
+// HEAD alone: a state-changing method on a read-tier route is refused (403);
+// and for RequirePerson, which no safe method (GET, HEAD, OPTIONS) satisfies,
+// because the session profile checks the Origin only on a method that
+// changes state.
 func (p Principal) SatisfiesRequest(t Tier, method string) bool {
+	safe := method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions
 	if p.Kind == KindHuman && t == RequireRead && method != http.MethodGet && method != http.MethodHead {
+		return false
+	}
+	if t == RequirePerson && safe {
 		return false
 	}
 	return p.Satisfies(t)

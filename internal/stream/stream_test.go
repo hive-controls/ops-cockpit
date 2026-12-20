@@ -212,7 +212,7 @@ func TestPublishUnknownTypeIsRejected(t *testing.T) {
 
 func TestWakeTypesAreTheContractsNames(t *testing.T) {
 	want := []string{cockpitapi.StreamEventRelay, cockpitapi.StreamEventFleetIndex,
-		cockpitapi.StreamEventFleetNodes, cockpitapi.StreamEventBus, cockpitapi.StreamEventRooms}
+		cockpitapi.StreamEventFleetNodes, cockpitapi.StreamEventBus, cockpitapi.StreamEventRooms, cockpitapi.StreamEventApprovals}
 	if !slices.Equal(wakeTypes, want) {
 		t.Fatalf("wakeTypes = %v", wakeTypes)
 	}

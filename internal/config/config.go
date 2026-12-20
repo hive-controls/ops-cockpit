@@ -57,6 +57,7 @@
 //	--retain-bus-days     OPS_COCKPIT_RETAIN_BUS_DAYS          0 (off)
 //	--retain-memory-days  OPS_COCKPIT_RETAIN_MEMORY_DAYS       0 (off)
 //	--retain-rooms-days   OPS_COCKPIT_RETAIN_ROOMS_DAYS        0 (off)
+//	--approvals           OPS_COCKPIT_APPROVALS                false
 //
 // The admin subcommands (ops-cockpit token ...) take only --data-dir and
 // --token-pepper-file with the same variables; see BindStoreFlags.
@@ -81,6 +82,22 @@
 // (http://127.0.0.1:8740, or https:// with built-in TLS). It must be https,
 // except for a loopback IP literal or "localhost". It is normalized: scheme
 // and host lower-cased, a default port removed, no path, query or fragment.
+//
+// # Phone approval (--approvals)
+//
+// --approvals turns on the approval queue of contract 1.9 (internal/approvals:
+// the routes /v1/approvals and /v1/approval-enrolments, the capability
+// "approvals" and its wake event). It is off by default: nothing uses it yet,
+// an upgrade must not change what a server offers, and an operator may not
+// want an approval queue at all. Off, the routes answer 404 as an unknown
+// route does and /v1/meta does not list the capability. On, the public origin
+// must be given with --public-origin or OPS_COCKPIT_PUBLIC_ORIGIN, even on a
+// loopback bind: a person's approve and deny are checked against that exact
+// origin, so it is never derived from --listen, and Load refuses to start
+// without it. The server does not demand https here (a test on loopback uses
+// http), but a browser offers passkeys only on https or on localhost. Without
+// a login secret no person can sign in, so nothing can be approved or denied;
+// Load then adds a warning.
 //
 // # Client addresses, proxies and tunnels
 //
@@ -233,7 +250,9 @@ type Config struct {
 	TokenPepper Secret
 
 	// PublicOrigin is the normalized origin browsers use; see Public origin.
-	PublicOrigin       string
+	PublicOrigin string
+	// Approvals turns on the approval queue; see Phone approval.
+	Approvals          bool
 	SessionIdleTimeout time.Duration
 	SessionMaxLifetime time.Duration
 
@@ -288,13 +307,13 @@ func Load(args []string, getenv func(string) string, output io.Writer) (Config, 
 	if dir, err := os.UserConfigDir(); err == nil {
 		defDataDir = filepath.Join(dir, "ops-cockpit")
 	}
-	behind := false
-	if v := env("BEHIND_TLS_PROXY"); v != "" {
-		b, err := strconv.ParseBool(v)
-		if err != nil {
-			return Config{}, fmt.Errorf("%sBEHIND_TLS_PROXY=%q is not a boolean", envPrefix, v)
-		}
-		behind = b
+	behind, err := envBool(env, "BEHIND_TLS_PROXY")
+	if err != nil {
+		return Config{}, err
+	}
+	approvals, err := envBool(env, "APPROVALS")
+	if err != nil {
+		return Config{}, err
 	}
 
 	idle, err := envDuration(env, "SESSION_IDLE_TIMEOUT", DefaultSessionIdleTimeout)
@@ -326,6 +345,7 @@ func Load(args []string, getenv func(string) string, output io.Writer) (Config, 
 	fs.DurationVar(&c.SessionIdleTimeout, "session-idle-timeout", idle, "a session ends after this long with no request and no open event stream")
 	fs.DurationVar(&c.SessionMaxLifetime, "session-max-lifetime", lifetime, "a session ends this long after sign-in")
 	loadRetention := BindRetentionFlags(fs, getenv)
+	fs.BoolVar(&c.Approvals, "approvals", approvals, "serve the phone approval queue (contract 1.9); needs --public-origin")
 	if err := fs.Parse(args); err != nil {
 		return Config{}, err
 	}
@@ -358,8 +378,14 @@ func Load(args []string, getenv func(string) string, output io.Writer) (Config, 
 			c.Sources[s.name] = secretSource(s.file)
 		}
 	}
+	if c.Approvals && c.PublicOrigin == "" {
+		return Config{}, fmt.Errorf("%w: --approvals needs the public origin, the exact scheme://host[:port] a browser uses to reach this server (for example https://cockpit.example.com): set --public-origin or %sPUBLIC_ORIGIN; it is not derived from --listen when approvals are on", ErrPublicOriginRequired, envPrefix)
+	}
 	if c.PublicOrigin == "" {
 		c.PublicOrigin = defaultOrigin(c)
+	}
+	if c.Approvals && c.LoginSecret == "" {
+		c.Warnings = append(c.Warnings, "--approvals is on but no login secret is set: no person can sign in, so no request can be approved or denied")
 	}
 	if err := c.Validate(); err != nil {
 		return Config{}, err
@@ -403,6 +429,18 @@ func secretSource(file string) string {
 		return SourceFile
 	}
 	return SourceEnvironment
+}
+
+func envBool(env func(string) string, name string) (bool, error) {
+	v := env(name)
+	if v == "" {
+		return false, nil
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		return false, fmt.Errorf("%s%s=%q is not a boolean", envPrefix, name, v)
+	}
+	return b, nil
 }
 
 func envDuration(env func(string) string, name string, def time.Duration) (time.Duration, error) {

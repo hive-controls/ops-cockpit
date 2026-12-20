@@ -21,10 +21,13 @@
 #   COCKPIT_CONFORMANCE_KIT_DIR    an ops-kit source tree to use instead of the pinned one
 #   COCKPIT_BIN                    an ops-cockpit binary to use instead of building one
 #   COCKPIT_CONFORMANCE_PORT       loopback port (default 18740)
-#   COCKPIT_CONFORMANCE_MIN_CASES  floor for passing cases (default 90; the suite has 112 today)
+#   COCKPIT_CONFORMANCE_MIN_CASES  floor for passing cases (default 90; at the pinned kit 202 pass with approvals on, 177 off)
 #   COCKPIT_CONFORMANCE_RACE       1 (default) runs the suite with -race; 0 without
 #   COCKPIT_CONFORMANCE_RUN        the go test -run pattern (default: the whole suite); a narrower one
 #                                  runs part of it, with a lower MIN_CASES
+#   COCKPIT_CONFORMANCE_APPROVALS  1 (default) serves with --approvals and requires the suite to
+#                                  run the approvals family with no skipped case; 0 serves without
+#                                  it and requires the family to be skipped (not advertised)
 #
 # The script never turns on shell tracing and never writes a secret to a file
 # outside its own private temporary directory (removed on exit).
@@ -36,6 +39,7 @@ PORT=${COCKPIT_CONFORMANCE_PORT:-18740}
 MIN_CASES=${COCKPIT_CONFORMANCE_MIN_CASES:-90}
 RACE=${COCKPIT_CONFORMANCE_RACE:-1}
 RUN=${COCKPIT_CONFORMANCE_RUN:-^TestCockpitConformance}
+APPROVALS=${COCKPIT_CONFORMANCE_APPROVALS:-1}
 MACHINE_ID=conformance-1
 SUITE_ROOT=TestCockpitConformance
 
@@ -132,8 +136,19 @@ url="http://127.0.0.1:$PORT"
 held=0
 curl -s -o /dev/null --max-time 5 "$url/" 2>/dev/null || held=$?
 [ "$held" -eq 7 ] || fail "port $PORT on 127.0.0.1 is already in use (curl exit $held): stop what holds it, or set COCKPIT_CONFORMANCE_PORT"
+# The approvals capability needs an explicit public origin; the suite then
+# also requires it to be advertised, on top of its default set.
+require=""
+case "$APPROVALS" in
+  1)
+    set -- --approvals --public-origin "$url"
+    require="bus,memory,memory.search.fts,stream.typed,fleet.nodes,approvals"
+    ;;
+  0) set -- ;;
+  *) fail "COCKPIT_CONFORMANCE_APPROVALS must be 0 or 1" ;;
+esac
 OPS_COCKPIT_READ_TOKEN=$read_tok OPS_COCKPIT_ADMIN_TOKEN=$admin_tok OPS_COCKPIT_LOGIN_SECRET=$login \
-  "$bin" serve --data-dir "$data" --listen "127.0.0.1:$PORT" >"$work/server.log" 2>&1 &
+  "$bin" serve --data-dir "$data" --listen "127.0.0.1:$PORT" "$@" >"$work/server.log" 2>&1 &
 pid=$!
 
 i=0
@@ -144,7 +159,7 @@ until curl -fsS "$url/healthz" >/dev/null 2>&1; do
   sleep 0.2
 done
 kill -0 "$pid" 2>/dev/null || fail "the server exited at start-up, and something else answers on $url"
-echo "conformance: ops-cockpit serving on $url"
+echo "conformance: ops-cockpit serving on $url (approvals $APPROVALS)"
 
 # --- the suite ---------------------------------------------------------------
 race=""
@@ -152,6 +167,7 @@ race=""
 status=0
 (
   cd "$kit"
+  if [ -n "$require" ]; then OPSKIT_CONFORMANCE_REQUIRE=$require; export OPSKIT_CONFORMANCE_REQUIRE; fi
   OPSKIT_CONFORMANCE_URL=$url \
   OPSKIT_CONFORMANCE_READ_TOKEN=$read_tok \
   OPSKIT_CONFORMANCE_MACHINE_TOKEN=$machine_tok \
@@ -175,4 +191,14 @@ fi
 cases=$(grep -c -- "--- PASS: $SUITE_ROOT/.*/" "$work/suite.out" || true)
 echo "conformance: $cases cases passed (floor $MIN_CASES)"
 [ "$cases" -ge "$MIN_CASES" ] || fail "only $cases cases passed, fewer than the floor of $MIN_CASES: the suite did not run in full"
+fam="$SUITE_ROOT/approvals"
+if [ "$APPROVALS" = 1 ]; then
+  grep -q -- "--- PASS: $fam " "$work/suite.out" || fail "the approvals family did not pass"
+  if grep -q -- "--- SKIP: $fam[ /]" "$work/suite.out"; then fail "an approvals case was skipped"; fi
+  echo "conformance: $(grep -c -- "--- PASS: $fam/" "$work/suite.out" || true) approvals cases passed, none skipped"
+else
+  grep -q -- "--- SKIP: $fam " "$work/suite.out" || fail "the approvals family was not skipped on a server without --approvals"
+  if grep -q -- "--- PASS: $fam[ /]" "$work/suite.out"; then fail "an approvals case ran on a server without --approvals"; fi
+  echo "conformance: the approvals family was skipped (not advertised)"
+fi
 echo "conformance: PASS"

@@ -29,6 +29,10 @@ const goMod = "module github.com/hive-controls/ops-kit\n\ngo 1.22\n"
 // the server's /healthz, writes every token it was given to $FAKE_TOKEN_DUMP
 // (so the test can look for them in the script's output), and prints them too,
 // deliberately, so that only the script's redaction keeps them out of its output.
+// Its approvals family runs three cases when the script requires the
+// approvals capability (OPSKIT_CONFORMANCE_REQUIRE), as the real suite does
+// when the server advertises it, and is skipped otherwise; with
+// FAKE_SKIP_APPROVALS_CASE set it skips one of the three.
 func fakeSuite(urlVar string, cases int, failAt int) string {
 	return fmt.Sprintf(`package cockpit_test
 
@@ -67,6 +71,20 @@ func TestCockpitConformance(t *testing.T) {
 				})
 			}
 		})
+	}
+	if strings.Contains(os.Getenv("OPSKIT_CONFORMANCE_REQUIRE"), "approvals") {
+		t.Run("approvals", func(t *testing.T) {
+			for i := 0; i < 3; i++ {
+				i := i
+				t.Run(fmt.Sprintf("case%%d", i), func(t *testing.T) {
+					if i == 1 && os.Getenv("FAKE_SKIP_APPROVALS_CASE") != "" {
+						t.Skip("skipped")
+					}
+				})
+			}
+		})
+	} else {
+		t.Run("approvals", func(t *testing.T) { t.Skip("needs approvals") })
 	}
 }
 `, urlVar, cases, failAt)
@@ -187,10 +205,38 @@ func TestScriptPassesAGoodSuiteAndPrintsNoToken(t *testing.T) {
 	if !ok {
 		t.Fatalf("a passing suite failed the script:\n%s", out)
 	}
-	if !strings.Contains(out, "conformance: PASS") || !strings.Contains(out, "120 cases passed") {
-		t.Errorf("no pass line with the case count:\n%s", out)
+	if !strings.Contains(out, "conformance: PASS") || !strings.Contains(out, "123 cases passed") ||
+		!strings.Contains(out, "3 approvals cases passed, none skipped") {
+		t.Errorf("no pass line with the case count and the approvals count:\n%s", out)
 	}
 	r.requireNoTokens(out, tokens)
+}
+
+// TestScriptWithApprovalsOff: with COCKPIT_CONFORMANCE_APPROVALS=0 the server
+// runs without --approvals, the suite is not told to require the capability,
+// and the script passes only when the approvals family was skipped.
+func TestScriptWithApprovalsOff(t *testing.T) {
+	r := newRunner(t)
+	out, _, ok := r.run(fakeSuite("OPSKIT_CONFORMANCE_URL", 60, -1), "COCKPIT_CONFORMANCE_APPROVALS=0")
+	if !ok {
+		t.Fatalf("a passing suite failed the script with approvals off:\n%s", out)
+	}
+	if !strings.Contains(out, "120 cases passed") || !strings.Contains(out, "the approvals family was skipped") {
+		t.Errorf("no pass line with the case count and the skipped family:\n%s", out)
+	}
+}
+
+// TestScriptFailsWhenAnApprovalsCaseIsSkipped: with approvals on, one skipped
+// approvals case fails the run, even though every other case passed.
+func TestScriptFailsWhenAnApprovalsCaseIsSkipped(t *testing.T) {
+	r := newRunner(t)
+	out, _, ok := r.run(fakeSuite("OPSKIT_CONFORMANCE_URL", 60, -1), "FAKE_SKIP_APPROVALS_CASE=1")
+	if ok {
+		t.Fatalf("a run with a skipped approvals case passed the script:\n%s", out)
+	}
+	if !strings.Contains(out, "an approvals case was skipped") {
+		t.Errorf("the failure does not name the skipped approvals case:\n%s", out)
+	}
 }
 
 func TestScriptFailsWhenACaseFailsAndPrintsNoToken(t *testing.T) {
@@ -207,7 +253,8 @@ func TestScriptFailsWhenACaseFailsAndPrintsNoToken(t *testing.T) {
 
 func TestScriptFailsWhenTheSuiteRanZeroCases(t *testing.T) {
 	r := newRunner(t)
-	out, _, ok := r.run(fakeSuite("OPSKIT_CONFORMANCE_URL", 0, -1))
+	// Approvals off, so the stand-in's approvals family adds no case either.
+	out, _, ok := r.run(fakeSuite("OPSKIT_CONFORMANCE_URL", 0, -1), "COCKPIT_CONFORMANCE_APPROVALS=0")
 	if ok {
 		t.Fatalf("a suite that ran no cases passed:\n%s", out)
 	}

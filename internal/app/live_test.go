@@ -36,6 +36,8 @@ type live struct {
 	toks   *session.Tokens
 	client *http.Client
 	read   string // a read-tier bearer
+	shared string // the shared machine-tier bearer; empty unless liveOpts.tiers
+	admin  string // the admin-tier bearer; empty unless liveOpts.tiers
 	login  string // the login secret
 	stop   context.CancelFunc
 	served chan error // Serve's result, once it has returned
@@ -49,6 +51,9 @@ type liveOpts struct {
 	ping time.Duration
 	idle time.Duration
 	max  time.Duration // session maximum lifetime
+	// approvals turns the approvals lane on; tiers adds the static shared
+	// machine token and the admin token to the read token.
+	approvals, tiers bool
 }
 
 func startLive(t *testing.T) *live { return startLiveWith(t, liveOpts{}) }
@@ -64,7 +69,11 @@ func startLiveWith(t *testing.T, o liveOpts) *live {
 		read: strings.Repeat("r", auth.MinTokenLength), login: strings.Repeat("l", auth.MinTokenLength), served: make(chan error, 1)}
 	cfg := config.Config{Mode: cockpitapi.MetaModeFleet, DataDir: w.dir, Listen: ln.Addr().String(), PublicOrigin: w.origin,
 		LoginSecret: config.Secret(w.login), Sources: map[string]string{"LOGIN_SECRET": config.SourceEnvironment},
-		SessionIdleTimeout: config.DefaultSessionIdleTimeout, SessionMaxLifetime: config.DefaultSessionMaxLifetime}
+		SessionIdleTimeout: config.DefaultSessionIdleTimeout, SessionMaxLifetime: config.DefaultSessionMaxLifetime,
+		Approvals: o.approvals}
+	if o.tiers {
+		w.shared, w.admin = strings.Repeat("s", auth.MinTokenLength), strings.Repeat("a", auth.MinTokenLength)
+	}
 	if o.idle > 0 {
 		cfg.SessionIdleTimeout = o.idle
 	}
@@ -76,7 +85,7 @@ func startLiveWith(t *testing.T, o liveOpts) *live {
 		st = stream.NewWithPingInterval(o.ping)
 	}
 	sess := session.New(cfg)
-	feats := features(st, sess)
+	feats := features(cfg, st, sess)
 	w.db, err = openStore(context.Background(), w.dir, feats, quiet, true)
 	if err != nil {
 		t.Fatal(err)
@@ -86,7 +95,7 @@ func startLiveWith(t *testing.T, o liveOpts) *live {
 		t.Fatal(err)
 	}
 	t.Cleanup(sess.Close)
-	static, err := auth.NewStaticTokens(w.read, "", "")
+	static, err := auth.NewStaticTokens(w.read, w.shared, w.admin)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -36,7 +36,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger, version strin
 	}
 	st := stream.New()
 	sess := session.New(cfg)
-	feats := features(st, sess)
+	feats := features(cfg, st, sess)
 
 	db, err := openStore(ctx, cfg.DataDir, feats, log, true)
 	if err != nil {
@@ -85,7 +85,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger, version strin
 // RetentionKinds are the retention rules of every feature, in the feature
 // list's order; ops-cockpit prune runs them.
 func RetentionKinds() []feature.Retention {
-	return retention.Kinds(features(stream.New(), session.New(config.Config{})))
+	return retention.Kinds(features(config.Config{}, stream.New(), session.New(config.Config{})))
 }
 
 // newDeps builds the one feature.Deps every feature's Register receives. It is
@@ -101,6 +101,8 @@ func newDeps(cfg config.Config, log *slog.Logger, db *store.DB, v auth.Verifier,
 		Contacts:  sess,
 		Labels:    nodes.NewLabels(db),
 		Keys:      sess,
+		// The sessions lane says which machine ids hold a token (approvals).
+		MachineTokens: sess,
 	}
 }
 
@@ -110,7 +112,7 @@ func newDeps(cfg config.Config, log *slog.Logger, db *store.DB, v auth.Verifier,
 // against a database the server created, and the server against one they
 // created.
 func OpenStore(ctx context.Context, dataDir string, log *slog.Logger) (*store.DB, error) {
-	return openStore(ctx, dataDir, features(stream.New(), session.New(config.Config{})), log, true)
+	return openStore(ctx, dataDir, features(config.Config{}, stream.New(), session.New(config.Config{})), log, true)
 }
 
 // OpenExistingStore is OpenStore for a subcommand that only reads or removes
@@ -119,7 +121,7 @@ func OpenStore(ctx context.Context, dataDir string, log *slog.Logger) (*store.DB
 // store.ErrNoDatabase and has created nothing, so a mistyped --data-dir is an
 // error and not an empty database.
 func OpenExistingStore(ctx context.Context, dataDir string, log *slog.Logger) (*store.DB, error) {
-	return openStore(ctx, dataDir, features(stream.New(), session.New(config.Config{})), log, false)
+	return openStore(ctx, dataDir, features(config.Config{}, stream.New(), session.New(config.Config{})), log, false)
 }
 
 func openStore(ctx context.Context, dataDir string, feats []feature.Feature, log *slog.Logger, create bool) (*store.DB, error) {

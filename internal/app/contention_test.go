@@ -62,7 +62,7 @@ func TestWriteContention(t *testing.T) {
 	w := startLive(t)
 	// The outside writer: a second handle on the same file, as another
 	// process has.
-	other, err := openStore(context.Background(), w.dir, features(stream.New(), session.New(config.Config{})),
+	other, err := openStore(context.Background(), w.dir, features(config.Config{}, stream.New(), session.New(config.Config{})),
 		slog.New(slog.NewTextHandler(io.Discard, nil)), true)
 	if err != nil {
 		t.Fatal(err)

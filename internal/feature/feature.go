@@ -5,7 +5,7 @@
 // A lane edits only its own package. It fills in its Feature() (routes,
 // capabilities, migrations) and never edits the wiring, the server, the
 // meta handler or another lane's package. What two lanes need of each other
-// is a line here (Publisher, Contacts, Labels, Keys): the providing lane implements
+// is a line here (Publisher, Contacts, Labels, Keys, MachineTokens): the providing lane implements
 // it, internal/app wires it into Deps, and the consuming lane reads it from
 // Deps without importing the provider.
 package feature
@@ -89,6 +89,19 @@ type Keys interface {
 	DeriveKey(purpose string) []byte
 }
 
+// MachineTokens says whether a machine id holds a per-machine token. The
+// sessions lane implements it; the approvals lane reads it to decide whether
+// the admin token may upload for a machine id (contract 1.9, RouteApprovals
+// step 3), and never reads the sessions tables.
+type MachineTokens interface {
+	// HoldsMachineToken reports whether the server has ever issued a
+	// per-machine token bound to exactly machineID (compared byte for byte):
+	// revoked, never-used and active tokens all count, because the server
+	// never deletes a token's record and has no way to remove a machine's
+	// tokens. It only reads.
+	HoldsMachineToken(ctx context.Context, machineID string) (bool, error)
+}
+
 // Deps are built once at start-up and given to every feature's Register.
 type Deps struct {
 	DB       *store.DB
@@ -109,6 +122,10 @@ type Deps struct {
 	// Keys is nil when no sessions lane is wired (a test); a feature that
 	// needs a key then makes one that lasts until the server stops.
 	Keys Keys
+	// MachineTokens is nil when no sessions lane is wired (a test); a
+	// feature then cannot tell whether an id holds a token and must treat
+	// every id as holding one.
+	MachineTokens MachineTokens
 }
 
 // Feature describes one feature to the server.

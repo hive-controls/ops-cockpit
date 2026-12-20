@@ -23,10 +23,10 @@ import (
 
 func TestWiringOrderIsFixed(t *testing.T) {
 	var names []string
-	for _, f := range features(stream.New(), session.New(config.Config{})) {
+	for _, f := range features(config.Config{}, stream.New(), session.New(config.Config{})) {
 		names = append(names, f.Name)
 	}
-	if got := strings.Join(names, ","); got != "session,bus,memory,nodes,rooms,stream,retention" {
+	if got := strings.Join(names, ","); got != "session,bus,memory,nodes,rooms,approvals,stream,retention" {
 		t.Fatalf("wiring order %s", got)
 	}
 }
@@ -42,6 +42,7 @@ var contractRoutes = []string{
 	cockpitapi.RouteRoomsPin, cockpitapi.RouteRoomsRequest, cockpitapi.RouteRoomsRequests,
 	cockpitapi.RouteRoomsRequestConfirm, cockpitapi.RouteRoomsReact, cockpitapi.RouteRoomsWait,
 	cockpitapi.RouteRoomsRelayClaim, cockpitapi.RouteRoomsRelayDone, cockpitapi.RouteMemory, cockpitapi.RouteMemorySearch,
+	cockpitapi.RouteApprovals, cockpitapi.RouteApprovalEnrolments,
 }
 
 var methods = []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"}
@@ -70,7 +71,7 @@ func TestUnservedRoutesAndCapabilities(t *testing.T) {
 	if err := sess.Open(db); err != nil {
 		t.Fatal(err)
 	}
-	feats := features(st, sess)
+	feats := features(cfg, st, sess)
 
 	recorded := http.NewServeMux()
 	union := map[string]bool{}

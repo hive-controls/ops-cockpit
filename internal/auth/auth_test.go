@@ -20,12 +20,12 @@ func TestSatisfiesOrdering(t *testing.T) {
 		kind Kind
 		want map[Tier]bool
 	}{
-		{"", map[Tier]bool{Unauthenticated: true, Optional: true, RequireRead: false, RequireMachine: false, RequireAdmin: false, RequireOwner: false}},
-		{KindRead, map[Tier]bool{Unauthenticated: true, Optional: true, RequireRead: true, RequireMachine: false, RequireAdmin: false, RequireOwner: false}},
-		{KindMachine, map[Tier]bool{Unauthenticated: true, RequireRead: true, RequireMachine: true, RequireAdmin: false, RequireOwner: false}},
-		{KindAdmin, map[Tier]bool{Unauthenticated: true, RequireRead: true, RequireMachine: true, RequireAdmin: true, RequireOwner: true}},
-		{KindHuman, map[Tier]bool{Unauthenticated: true, RequireRead: true, RequireMachine: false, RequireAdmin: false, RequireOwner: true}},
-		{Kind("bogus"), map[Tier]bool{Unauthenticated: true, RequireRead: false, RequireMachine: false, RequireAdmin: false, RequireOwner: false}},
+		{"", map[Tier]bool{Unauthenticated: true, Optional: true, RequireRead: false, RequireMachine: false, RequireAdmin: false, RequireOwner: false, RequirePerson: false}},
+		{KindRead, map[Tier]bool{Unauthenticated: true, Optional: true, RequireRead: true, RequireMachine: false, RequireAdmin: false, RequireOwner: false, RequirePerson: false}},
+		{KindMachine, map[Tier]bool{Unauthenticated: true, RequireRead: true, RequireMachine: true, RequireAdmin: false, RequireOwner: false, RequirePerson: false}},
+		{KindAdmin, map[Tier]bool{Unauthenticated: true, RequireRead: true, RequireMachine: true, RequireAdmin: true, RequireOwner: true, RequirePerson: false}},
+		{KindHuman, map[Tier]bool{Unauthenticated: true, RequireRead: true, RequireMachine: false, RequireAdmin: false, RequireOwner: true, RequirePerson: true}},
+		{Kind("bogus"), map[Tier]bool{Unauthenticated: true, RequireRead: false, RequireMachine: false, RequireAdmin: false, RequireOwner: false, RequirePerson: false}},
 	}
 	for _, c := range cases {
 		for tier, want := range c.want {
@@ -135,7 +135,31 @@ func TestOwnerTierAdmitsAdminAndHumanOnEveryMethod(t *testing.T) {
 			}
 		}
 	}
-	if RequireOwner.String() != "owner" || !RequireOwner.Valid() || Tier(RequireOwner+1).Valid() {
-		t.Errorf("tier %v valid=%v next valid=%v", RequireOwner, RequireOwner.Valid(), Tier(RequireOwner+1).Valid())
+	if RequireOwner.String() != "owner" || !RequireOwner.Valid() {
+		t.Errorf("tier %v valid=%v", RequireOwner, RequireOwner.Valid())
+	}
+}
+
+// TestPersonTierAdmitsAHumanSessionOnAWriteOnly: the person tier (contract
+// 1.9) is satisfied by a human session on a state-changing method and by
+// nothing else: no bearer kind (read, machine, admin), no anonymous caller,
+// and no safe method, on which the session profile does not check the Origin.
+func TestPersonTierAdmitsAHumanSessionOnAWriteOnly(t *testing.T) {
+	for _, m := range []string{"GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"} {
+		write := m != "GET" && m != "HEAD" && m != "OPTIONS"
+		for _, c := range []struct {
+			kind Kind
+			want bool
+		}{{KindHuman, write}, {KindAdmin, false}, {KindMachine, false}, {KindRead, false}, {"", false}, {Kind("bogus"), false}} {
+			if got := (Principal{Kind: c.kind, MachineID: "m1"}).SatisfiesRequest(RequirePerson, m); got != c.want {
+				t.Errorf("%q %s on the person tier = %v, want %v", c.kind, m, got, c.want)
+			}
+		}
+	}
+	if (Principal{Kind: KindAdmin}).Satisfies(RequirePerson) {
+		t.Error("the admin kind satisfies the person tier")
+	}
+	if RequirePerson.String() != "person" || !RequirePerson.Valid() || Tier(RequirePerson+1).Valid() {
+		t.Errorf("tier %v valid=%v next valid=%v", RequirePerson, RequirePerson.Valid(), Tier(RequirePerson+1).Valid())
 	}
 }

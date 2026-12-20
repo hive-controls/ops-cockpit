@@ -68,6 +68,14 @@ The server is reachable from the internet, so every credential and every limit i
 
 Without TLS or `--behind-tls-proxy`, a non-loopback listen address refuses to start and creates nothing. `--behind-tls-proxy` without `--public-origin` refuses, and so does an `http` public origin off loopback.
 
+## Phone approval (`--approvals`)
+
+`--approvals` (or `OPS_COCKPIT_APPROVALS=true`) turns on the server side of the phone approval queue of contract 1.9. It is off by default. On, the server refuses to start unless `--public-origin` is set explicitly, because a passkey is bound to that origin: use the `https://` address of shape B or C. Passkeys work only on an `https` origin or on `localhost`; the server does not check which one you gave it.
+
+- **Shape A has no use for it.** On a loopback-only server the phone cannot reach the server, and on the same machine the terminal is the better place to approve. Leave it off.
+- **No screen yet.** The web app has no approvals screen, so turning it on today only serves the routes. Nothing is approved until a web app that has one is deployed.
+- **Nothing is deleted.** Every request, with its whole command text, and every enrolment is kept. Read the [phone approval section of SECURITY.md](../SECURITY.md#phone-approval-off-by-default) before you turn it on: every holder of the read token can read the command texts.
+
 ## Running it as a service
 
 **Not tested**, except the PowerShell background start below. The server needs no root rights and no capabilities except binding its port. It stops cleanly on `SIGTERM` or `Ctrl+C` (open streams and waits end, then the database is closed).

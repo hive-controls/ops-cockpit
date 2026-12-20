@@ -35,6 +35,7 @@ type Router struct {
 	log      *slog.Logger
 	fallback http.Handler
 	patterns []string
+	tiers    []auth.Tier // tiers[i] is the tier of patterns[i]
 }
 
 // NewRouter returns a Router that authenticates through v.
@@ -68,12 +69,27 @@ func (rt *Router) Handle(pattern string, tier auth.Tier, h http.Handler) {
 	if !tier.Valid() {
 		panic(fmt.Sprintf("httpapi: route %q has no tier; pass auth.Unauthenticated, auth.Optional or a Require* tier", pattern))
 	}
+	if tier == auth.RequirePerson && (method == http.MethodGet || method == http.MethodHead) {
+		// The session profile checks the Origin only on a state-changing
+		// method, so a person route must be one.
+		panic(fmt.Sprintf("httpapi: route %q: the person tier is for state-changing methods only", pattern))
+	}
 	rt.mux.Handle(pattern, rt.authorize(tier, h))
 	rt.patterns = append(rt.patterns, pattern)
+	rt.tiers = append(rt.tiers, tier)
 }
 
 // Patterns returns the registered route patterns, in registration order.
 func (rt *Router) Patterns() []string { return append([]string(nil), rt.patterns...) }
+
+// Tiers returns the tier of each registered route, by its pattern.
+func (rt *Router) Tiers() map[string]auth.Tier {
+	m := make(map[string]auth.Tier, len(rt.patterns))
+	for i, p := range rt.patterns {
+		m[p] = rt.tiers[i]
+	}
+	return m
+}
 
 // HandleFunc is Handle for a function.
 func (rt *Router) HandleFunc(pattern string, tier auth.Tier, f http.HandlerFunc) {
