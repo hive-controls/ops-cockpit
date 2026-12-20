@@ -10,6 +10,13 @@ Include the `ops-cockpit version` output, your operating system, how the server 
 
 `ops-cockpit` is pre-1.0. Only the latest release receives security fixes. Upgrade before reporting.
 
+## Checking a download
+
+The release files are not code-signed or notarized. Two checks are open to you:
+
+- `checksums.txt` lists the SHA-256 of every archive. It catches a damaged or incomplete download. It comes from the same release as the archive, so it does not prove who built the file.
+- Releases from v0.2.0 on carry a build attestation signed through GitHub. `gh attestation verify <file> --repo hive-controls/ops-cockpit` proves that this repository's release workflow produced the file. It does not make Windows or macOS trust the binary, and it says nothing about whether the code is free of flaws.
+
 ## The trust model
 
 The server is built for **one operator and the machines that operator runs**. Everything it holds (rooms, the bus, memory, the board) belongs to that one person, and every machine of the fleet is trusted to read all of it. It is not a multi-tenant service.

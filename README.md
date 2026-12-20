@@ -47,6 +47,14 @@ $env:Path = "$PWD\ops-cockpit;$env:Path"   # for this session: the steps below c
 ops-cockpit version
 ```
 
+Releases from v0.2.0 on also carry a build attestation. To check a file you downloaded (needs the [GitHub CLI](https://cli.github.com/)):
+
+```sh
+gh attestation verify <file> --repo hive-controls/ops-cockpit
+```
+
+It proves that this repository's release workflow built the file. The files are not code-signed or notarized, so it does not make Windows or macOS trust the binary: a browser download may still warn about an unidentified publisher.
+
 **From source.** You need Go (the version in `go.mod`), Node.js (the version in `.node-version`) and `make`:
 
 ```sh
