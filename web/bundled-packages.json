@@ -21,7 +21,7 @@
   },
   {
     "name": "rolldown",
-    "version": "1.4.0"
+    "version": "1.5.1"
   },
   {
     "name": "scheduler",
@@ -33,7 +33,7 @@
   },
   {
     "name": "vite",
-    "version": "8.4.3"
+    "version": "8.4.4"
   },
   {
     "name": "wouter",
