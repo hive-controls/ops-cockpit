@@ -55,7 +55,7 @@ export default defineConfig({
     { name: "chromium", use: { ...devices["Desktop Chrome"] } },
     {
       name: "webkit",
-      testMatch: ["session.spec.ts", "rooms-real.spec.ts", "rooms.spec.ts", "rooms-invites.spec.ts", "rooms-18.spec.ts", "states.spec.ts"],
+      testMatch: ["session.spec.ts", "rooms-real.spec.ts", "rooms.spec.ts", "rooms-invites.spec.ts", "rooms-18.spec.ts", "states.spec.ts", "approvals.spec.ts"],
       // Left out: the dark half of the axe and layout matrices (a colour swap, not an engine difference), the tests that
       // use no browser, and another loopback name (behind the https front the server answers only its public origin).
       grepInvert: /, dark: |the fake rooms server answers|a fixture marker never appears|the loopback Host guard|a page opened at another loopback name/,

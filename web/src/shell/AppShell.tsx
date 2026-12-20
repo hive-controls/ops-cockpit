@@ -149,15 +149,10 @@ export function AppShell({ meta, loadedVersion, children }: { meta: Meta; loaded
             const current = location === n.path || location.startsWith(n.path + "/");
             return (
               <li key={n.id}>
-                <Link href={n.path} aria-current={current ? "page" : undefined} className="nav__link">
+                <Link href={n.path} aria-current={current ? "page" : undefined} className="nav__link" aria-label={n.id === "approvals" && approvalsWaiting ? "Approvals, requests waiting" : undefined}>
                   <Glyph name={n.glyph} />
                   <span>{n.label}</span>
-                  {n.id === "approvals" && approvalsWaiting ? (
-                    <>
-                      <span className="nav__dot" aria-hidden="true" />
-                      <span className="visually-hidden">, requests waiting</span>
-                    </>
-                  ) : null}
+                  {n.id === "approvals" && approvalsWaiting ? <span className="nav__dot" aria-hidden="true" /> : null}
                 </Link>
               </li>
             );

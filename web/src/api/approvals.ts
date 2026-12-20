@@ -57,7 +57,8 @@ export function useRereadAtLifeEnd(list: ApprovalWithHints[] | undefined): void 
     if (next === null) return;
     const wait = next - serverNow();
     // A second past the end, so the server's own clock has passed it too; never sooner than 5 s again if it has not.
-    const t = setTimeout(() => void qc.invalidateQueries({ queryKey: pendingApprovalsKey, exact: true }), wait > 0 ? wait + 1000 : 5000);
+    // Every approvals query reads again: the request leaves the pending list and joins the decided one.
+    const t = setTimeout(() => void qc.invalidateQueries({ queryKey: approvalsKey }), wait > 0 ? wait + 1000 : 5000);
     return () => clearTimeout(t);
   }, [next, qc]);
 }
@@ -79,6 +80,9 @@ export function useApproval(id: string, enabled: boolean) {
 export function rereadApproval(qc: QueryClient, id: string): Promise<unknown> {
   return Promise.all(approvalsWakeKeys(id).map((k) => qc.invalidateQueries({ queryKey: k, exact: true })));
 }
+
+/** How long after the page's own count ends it reads again: the server's clock must have passed the end too. */
+export const REREAD_AFTER_END_MS = 1000;
 
 /** POST approve: the raw assertion exactly as the browser gave it, base64url. Sent once; a 409 is never retried. */
 export function postApprove(id: string, assertion: ApprovalAssertion): Promise<Approval> {
