@@ -89,12 +89,54 @@ func (s *seeder) count(q string, args ...any) int {
 	return n
 }
 
-// rowsOf counts the rows of every table that holds a room's data.
+// roomStays are the tables with a room_id column that a pass leaves alone on
+// purpose (retention.go): a request outlives the room it names.
+var roomStays = map[string]bool{"rooms_requests": true}
+
+// roomTables are the tables that hold a room's rows, read from the schema
+// itself (not from the list the delete uses): every table with a room_id
+// column, but roomStays. A new room table is in it the day it is made.
+func (s *seeder) roomTables() []string {
+	s.t.Helper()
+	rows, err := s.db.Query(`SELECT m.name FROM sqlite_master m, pragma_table_info(m.name) p
+		WHERE m.type = 'table' AND p.name = 'room_id' ORDER BY m.name`)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			s.t.Fatal(err)
+		}
+		if !roomStays[name] {
+			out = append(out, name)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		s.t.Fatal(err)
+	}
+	return out
+}
+
+// rowsIn counts a room's rows per table: its row in rooms_rooms and its rows
+// in every roomTables table.
+func (s *seeder) rowsIn(room string) map[string]int {
+	s.t.Helper()
+	n := map[string]int{"rooms_rooms": s.count(`SELECT COUNT(*) FROM rooms_rooms WHERE id = ?`, room)}
+	for _, table := range s.roomTables() {
+		n[table] = s.count(`SELECT COUNT(*) FROM `+table+` WHERE room_id = ?`, room)
+	}
+	return n
+}
+
+// rowsOf counts a room's rows in every table that holds a room's data.
 func (s *seeder) rowsOf(room string) int {
 	s.t.Helper()
-	n := s.count(`SELECT COUNT(*) FROM rooms_rooms WHERE id = ?`, room)
-	for _, p := range roomParts {
-		n += s.count(`SELECT COUNT(*) FROM `+p.table+` WHERE room_id = ?`, room)
+	n := 0
+	for _, c := range s.rowsIn(room) {
+		n += c
 	}
 	return n
 }
@@ -185,8 +227,9 @@ func TestRetentionEmptiesALargeRoomInBatches(t *testing.T) {
 	s.room("other", "open", "", 2)
 	r := retention()
 	survey := storetest.Survey(t, s.db, r, retentionCut)
+	inside := int64(s.rowsOf("big") - 1)
 	removed, batches := storetest.Prune(t, s.db, r, retentionCut, 200)
-	if batches != 3 || removed != survey || removed.Rows != 1 || removed.Inside != 456 {
+	if batches != 3 || removed != survey || removed.Rows != 1 || removed.Inside != inside || inside < 450 {
 		t.Fatalf("removed %+v in %d batches; the survey said %+v", removed, batches, survey)
 	}
 	if s.rowsOf("big") != 0 || s.rowsOf("other") == 0 {
@@ -216,5 +259,41 @@ func TestARoomCutShortStaysClosedAndFinishes(t *testing.T) {
 	storetest.Prune(t, s.db, r, retentionCut, 200)
 	if s.rowsOf("big") != 0 {
 		t.Fatal("the next pass did not finish the room")
+	}
+}
+
+// TestRetentionLeavesNoRowOfARoomInAnyTable: a pruned room leaves no row in
+// any table with a room_id column, as the schema lists them; so a room table
+// the delete forgets fails here. The seeder must fill every such table, so a
+// new table it does not know fails here too, until it does.
+func TestRetentionLeavesNoRowOfARoomInAnyTable(t *testing.T) {
+	s := newSeeder(t)
+	s.room("gone", "closed", longAgo, 3)
+	s.room("other", "open", "", 3)
+	s.exec(`INSERT INTO rooms_requests (handle, kind, room_id, status, created_at) VALUES ('keeper', 'join', 'gone', 'denied', ?)`, longAgo)
+
+	tables := s.roomTables()
+	if len(tables) < 7 {
+		t.Fatalf("the schema lists %v: the query no longer finds the room tables", tables)
+	}
+	for table, n := range s.rowsIn("gone") {
+		if n == 0 {
+			t.Fatalf("the seeder put no row of the room in %s: seed it, so this test can see the delete forget it", table)
+		}
+	}
+	otherBefore := s.rowsIn("other")
+	storetest.Prune(t, s.db, retention(), retentionCut, 200)
+	for table, n := range s.rowsIn("gone") {
+		if n != 0 {
+			t.Errorf("%s holds %d rows of the pruned room", table, n)
+		}
+	}
+	for table, n := range s.rowsIn("other") {
+		if n != otherBefore[table] {
+			t.Errorf("%s: %d rows of the open room, want %d", table, n, otherBefore[table])
+		}
+	}
+	if n := s.count(`SELECT COUNT(*) FROM rooms_requests WHERE room_id = 'gone'`); n != 1 {
+		t.Errorf("%d requests naming the pruned room, want the one kept", n)
 	}
 }

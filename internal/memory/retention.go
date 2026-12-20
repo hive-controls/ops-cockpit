@@ -37,7 +37,7 @@ const pruneSelect = `SELECT seq, ` + entryBytes + `, updated_ms FROM memory_entr
 		WHERE ` + entryOld + ` ORDER BY updated_ms, seq LIMIT ?`
 
 func retention() *feature.Retention {
-	return &feature.Retention{Kind: "memory", Unit: "entries", Survey: surveyEntries, Prune: pruneEntries}
+	return &feature.Retention{Kind: "memory", Unit: "entries", Survey: surveyEntries, Prune: pruneEntries, Latest: latestChange}
 }
 
 func msTime(ms sql.NullInt64) time.Time {
@@ -82,4 +82,12 @@ func pruneEntries(ctx context.Context, tx *sql.Tx, cutoff time.Time, limit int) 
 	}
 	_, err = tx.ExecContext(ctx, `DELETE FROM memory_entries WHERE seq IN (?`+strings.Repeat(", ?", len(seqs)-1)+`)`, seqs...)
 	return t, err
+}
+
+// latestChange is the server's time of the newest stored change, from the
+// index memory_entries_updated.
+func latestChange(ctx context.Context, q feature.Querier) (time.Time, error) {
+	var ms sql.NullInt64
+	err := q.QueryRowContext(ctx, `SELECT MAX(updated_ms) FROM memory_entries`).Scan(&ms)
+	return msTime(ms), err
 }

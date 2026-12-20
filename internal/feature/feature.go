@@ -156,6 +156,10 @@ type Retention struct {
 	// first, and returns what it removed. A Tally with no rows removed means
 	// nothing is left to remove.
 	Prune func(ctx context.Context, tx *sql.Tx, cutoff time.Time, limit int) (Tally, error)
+	// Latest returns the newest time the server itself wrote in the kind's
+	// tables, read cheaply (from an index or a small table); zero for none. A
+	// pass whose clock is behind it does not run (internal/retention).
+	Latest func(ctx context.Context, q Querier) (time.Time, error)
 }
 
 // Tally is what one kind removes, or would remove.

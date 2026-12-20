@@ -73,7 +73,7 @@ Commands:
   token      Issue, list and revoke per-machine tokens (ops-cockpit token help)
   nodes      Forget a machine's stored inventory (ops-cockpit nodes help)
   backup     Write a consistent copy of the database, while the server runs (ops-cockpit backup help)
-  prune      Remove old data by the retention ages, or look first with --dry-run (ops-cockpit prune -h)
+  prune      Count old data by the retention ages; remove it with --yes (ops-cockpit prune -h)
   version    Print version and wire-contract version`)
 }
 

@@ -18,15 +18,19 @@ import (
 )
 
 const pruneUsage = `Usage:
-  ops-cockpit prune [--dry-run] [--data-dir <dir>]
+  ops-cockpit prune [--dry-run | --yes] [--data-dir <dir>]
                     [--retain-bus-days N] [--retain-memory-days N] [--retain-rooms-days N]
 
 prune removes old data by the retention ages, in one pass, as the running
-server does on its own timer. With --dry-run it removes nothing and prints, per
-kind, how many rows and how many bytes of text a pass would remove, the oldest
-and newest date among them, and what is older but kept because it is still
-live. It also prints the ages the running server recorded at its start and its
-last pass.
+server does on its own timer, but only with --yes. Without --yes, or with
+--dry-run, it removes nothing and prints, per kind, how many rows and how many
+bytes of text a pass would remove, the oldest and newest date among them, and
+what is older but kept because it is still live. It also prints the ages the
+running server recorded at its start and its last pass.
+
+A pass removes nothing when this host's clock is behind a pass already
+recorded, or behind a time the server already stored: the clock ran back and
+cannot count ages. prune then says so (and --yes exits 1).
 
 The ages are the server's settings, with the same flags and variables
 (OPS_COCKPIT_RETAIN_BUS_DAYS and so on), so a service's environment file gives
@@ -49,6 +53,7 @@ func runPrune(ctx context.Context, args []string, getenv func(string) string, st
 	fs.SetOutput(stderr)
 	fs.Usage = func() { fmt.Fprintln(stderr, pruneUsage) }
 	dryRun := fs.Bool("dry-run", false, "count what a pass would remove, and remove nothing")
+	yes := fs.Bool("yes", false, "remove what a pass removes (without it prune only counts)")
 	loadStore := config.BindStoreFlags(fs, getenv)
 	loadAges := config.BindRetentionFlags(fs, getenv)
 	err := fs.Parse(args)
@@ -64,6 +69,10 @@ func runPrune(ctx context.Context, args []string, getenv func(string) string, st
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "ops-cockpit prune: unexpected arguments: %s\n", strings.Join(fs.Args(), " "))
+		return 2
+	}
+	if *dryRun && *yes {
+		fmt.Fprintln(stderr, "ops-cockpit prune: --dry-run and --yes together: give one")
 		return 2
 	}
 	settings, err := loadStore()
@@ -96,29 +105,55 @@ func runPrune(ctx context.Context, args []string, getenv func(string) string, st
 	printServerState(stdout, kinds, state)
 
 	now := time.Now()
+	at := retention.At{Cut: now}
 	if !ages.On() {
 		fmt.Fprintln(stdout, "\nEvery kind is off for this command (no --retain-*-days and no OPS_COCKPIT_RETAIN_*_DAYS): nothing to look at, nothing removed.")
 		return 0
 	}
-	if *dryRun {
-		results, err := retention.Survey(ctx, db, kinds, ages, now)
+	if !*yes {
+		results, err := retention.Survey(ctx, db, kinds, ages, at)
 		if err != nil {
 			fmt.Fprintf(stderr, "ops-cockpit prune: %v\n", err)
 			return 1
 		}
-		fmt.Fprintf(stdout, "\nDry run: nothing was removed. A pass at %s with these ages would remove:\n", now.UTC().Format(time.RFC3339))
-		printResults(stdout, kinds, results, true)
+		if why := skipped(results); why != "" {
+			fmt.Fprintf(stdout, "\nA pass at %s would skip and remove nothing: %s. Keep time sync on; once the clock is past that time, a pass runs again.\n", stampText(now), why)
+		} else {
+			fmt.Fprintf(stdout, "\nA pass at %s with these ages would remove:\n", stampText(now))
+			printResults(stdout, kinds, results, true)
+		}
+		if *dryRun {
+			fmt.Fprintln(stdout, "Dry run: nothing was removed.")
+		} else {
+			fmt.Fprintln(stdout, "Nothing was removed: run again with --yes to remove it.")
+		}
 		return 0
 	}
-	results, err := retention.Pass(ctx, db, kinds, ages, now, retention.ByCommand)
-	fmt.Fprintf(stdout, "\nRemoved, in a pass at %s:\n", now.UTC().Format(time.RFC3339))
+	results, err := retention.Pass(ctx, db, kinds, ages, at, retention.ByCommand)
+	if why := skipped(results); why != "" {
+		fmt.Fprintf(stdout, "\nSkipped, nothing was removed: %s. Keep time sync on; once the clock is past that time, a pass runs again.\n", why)
+		return 1
+	}
+	fmt.Fprintf(stdout, "\nRemoved, in a pass at %s:\n", stampText(now))
 	printResults(stdout, kinds, results, false)
 	if err != nil {
-		fmt.Fprintf(stderr, "ops-cockpit prune: the pass stopped (what is listed was removed): %v\n", err)
+		fmt.Fprintf(stderr, "ops-cockpit prune: the pass did not finish every kind (what is listed was removed): %v\n", err)
 		return 1
 	}
 	return 0
 }
+
+// skipped is why the clock guard skipped a pass, or "".
+func skipped(results []retention.Result) string {
+	for _, r := range results {
+		if r.Skipped != "" {
+			return r.Skipped
+		}
+	}
+	return ""
+}
+
+func stampText(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 
 func printServerState(w io.Writer, kinds []feature.Retention, state map[string]retention.State) {
 	var setAt time.Time
@@ -148,6 +183,11 @@ func printServerState(w io.Writer, kinds []feature.Retention, state map[string]r
 	} else {
 		fmt.Fprintf(w, "The last pass (%s) removed: %s.\n", passAt.Format(time.RFC3339), strings.Join(passes, ", "))
 	}
+	for _, k := range kinds {
+		if s := state[k.Kind]; s.Problem != "" {
+			fmt.Fprintf(w, "A later pass (%s, by %s) did not finish %s: %s.\n", s.TriedAt.Format(time.RFC3339), s.TriedBy, k.Kind, s.Problem)
+		}
+	}
 }
 
 func printResults(w io.Writer, kinds []feature.Retention, results []retention.Result, survey bool) {
@@ -164,6 +204,9 @@ func printResults(w io.Writer, kinds []feature.Retention, results []retention.Re
 		}
 		t := r.Tally
 		what := fmt.Sprintf("%d %s", t.Rows, r.Unit)
+		if r.Err != nil {
+			what += " (then it stopped)"
+		}
 		if t.Inside > 0 {
 			what += fmt.Sprintf(" (and %d rows in them)", t.Inside)
 		}

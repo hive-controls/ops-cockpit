@@ -59,7 +59,7 @@ var roomParts = []struct{ table, bytes string }{
 }
 
 func retention() *feature.Retention {
-	return &feature.Retention{Kind: "rooms", Unit: "closed rooms", Kept: "closed rooms past the age in which something still waits", Survey: surveyRooms, Prune: pruneRooms}
+	return &feature.Retention{Kind: "rooms", Unit: "closed rooms", Kept: "closed rooms past the age in which something still waits", Survey: surveyRooms, Prune: pruneRooms, Latest: latestRoom}
 }
 
 func surveyRooms(ctx context.Context, q feature.Querier, cutoff time.Time) (feature.Tally, error) {
@@ -154,4 +154,16 @@ func deleteSome(ctx context.Context, tx *sql.Tx, table, bytes, room string, n in
 	}
 	_, err = tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE rowid IN (?`+strings.Repeat(", ?", len(ids)-1)+`)`, ids...)
 	return int64(len(ids)), total, err
+}
+
+// latestRoom is the newest time the server wrote on a room row, its creation
+// or its close (rooms_rooms is small: one row per room).
+func latestRoom(ctx context.Context, q feature.Querier) (time.Time, error) {
+	var made, closed sql.NullString
+	err := q.QueryRowContext(ctx, `SELECT MAX(created_at), MAX(closed_at) FROM rooms_rooms`).Scan(&made, &closed)
+	a, b := parseStamp(made.String), parseStamp(closed.String)
+	if b.After(a) {
+		a = b
+	}
+	return a, err
 }

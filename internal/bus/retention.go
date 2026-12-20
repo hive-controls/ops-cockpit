@@ -43,7 +43,7 @@ const pruneSelect = `SELECT seq, ` + messageBytes + `, completed_at ` + finished
 		WHERE ` + finishedOld + ` ORDER BY completed_at LIMIT ?`
 
 func retention() *feature.Retention {
-	return &feature.Retention{Kind: "bus", Unit: "finished messages", Kept: "open messages (unread or in progress) that arrived before the cutoff", Survey: surveyFinished, Prune: pruneFinished}
+	return &feature.Retention{Kind: "bus", Unit: "finished messages", Kept: "open messages (unread or in progress) that arrived before the cutoff", Survey: surveyFinished, Prune: pruneFinished, Latest: latestStamp}
 }
 
 func surveyFinished(ctx context.Context, q feature.Querier, cutoff time.Time) (feature.Tally, error) {
@@ -87,4 +87,19 @@ func pruneFinished(ctx context.Context, tx *sql.Tx, cutoff time.Time, limit int)
 	}
 	_, err = tx.ExecContext(ctx, `DELETE FROM bus_messages WHERE seq IN (?`+strings.Repeat(", ?", len(seqs)-1)+`)`, seqs...)
 	return t, err
+}
+
+// latestStamp is the newest of the server's own times the bus can read from
+// an index: the latest completion (bus_messages_finished_age) and the receipt
+// of the newest message (by seq, the primary key).
+func latestStamp(ctx context.Context, q feature.Querier) (time.Time, error) {
+	var done, got sql.NullString
+	err := q.QueryRowContext(ctx, `SELECT (SELECT MAX(completed_at) `+finishedFrom+` WHERE status IN ('done', 'failed')),
+		(SELECT received_at FROM bus_messages ORDER BY seq DESC LIMIT 1)`).Scan(&done, &got)
+	a, _ := parseTime(done.String)
+	b, _ := parseTime(got.String)
+	if b.After(a) {
+		a = b
+	}
+	return a, err
 }

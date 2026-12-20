@@ -11,7 +11,7 @@ ops-cockpit serve      serve the HTTP API and the web app (ops-cockpit serve -h 
 ops-cockpit token      issue, list and revoke per-machine tokens
 ops-cockpit nodes      forget a machine's stored inventory
 ops-cockpit backup     write a consistent copy of the database while the server runs
-ops-cockpit prune      remove old data by the retention ages, or look first with --dry-run
+ops-cockpit prune      count old data by the retention ages; remove it with --yes
 ops-cockpit version    print the version and the wire-contract version
 ```
 
@@ -194,7 +194,7 @@ The script fails, and does not skip, when the pinned kit has no suite, when the 
 
 ## Known gaps
 
-- No write quota per machine. Retention covers finished bus messages, memory entries and closed rooms; the transcripts of open rooms, ended turns and room requests are kept for ever. The web app does not show the retention state (the contract has no field for it; `ops-cockpit prune --dry-run` does).
+- No write quota per machine. Retention covers finished bus messages, memory entries and closed rooms; the transcripts of open rooms, ended turns and room requests are kept for ever. The web app does not show the retention state (the contract has no field for it; `ops-cockpit prune --dry-run` does). With rooms retention on, the server departs from the contract's "a closed room keeps its transcript" after the age: the room then reads as unknown (`404`).
 - TLS certificate reload without a restart.
 - `If-None-Match` with a list of ETags (only a single exact ETag revalidates).
 - The web app has no views yet for the armoury, the architecture and approvals.

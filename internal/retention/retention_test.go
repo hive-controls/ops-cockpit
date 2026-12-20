@@ -15,6 +15,7 @@ import (
 
 	"github.com/hive-controls/ops-cockpit/internal/app"
 	"github.com/hive-controls/ops-cockpit/internal/config"
+	"github.com/hive-controls/ops-cockpit/internal/feature"
 	"github.com/hive-controls/ops-cockpit/internal/retention"
 	"github.com/hive-controls/ops-cockpit/internal/store"
 )
@@ -75,14 +76,14 @@ func TestDryRunMatchesThePass(t *testing.T) {
 	db := open(t)
 	seed(t, db, 450)
 	kinds := app.RetentionKinds()
-	survey, err := retention.Survey(context.Background(), db, kinds, allOn, now)
+	survey, err := retention.Survey(context.Background(), db, kinds, allOn, retention.At{Cut: now})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if count(t, db, `SELECT COUNT(*) FROM bus_messages`) != 451 {
 		t.Fatal("the dry run removed something")
 	}
-	pass, err := retention.Pass(context.Background(), db, kinds, allOn, now, retention.ByCommand)
+	pass, err := retention.Pass(context.Background(), db, kinds, allOn, retention.At{Cut: now}, retention.ByCommand)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +117,7 @@ func TestOffRemovesNothing(t *testing.T) {
 	seed(t, db, 3)
 	kinds := app.RetentionKinds()
 	for _, ages := range []config.Retention{nil, {}, {config.RetainBus: 0, config.RetainMemory: 0, config.RetainRooms: 0}} {
-		res, err := retention.Pass(context.Background(), db, kinds, ages, now, retention.ByCommand)
+		res, err := retention.Pass(context.Background(), db, kinds, ages, retention.At{Cut: now}, retention.ByCommand)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -140,7 +141,7 @@ func TestOffRemovesNothing(t *testing.T) {
 		t.Fatal("something was removed")
 	}
 	// One kind on removes only that kind.
-	if _, err := retention.Pass(context.Background(), db, kinds, config.Retention{config.RetainMemory: 7}, now, retention.ByCommand); err != nil {
+	if _, err := retention.Pass(context.Background(), db, kinds, config.Retention{config.RetainMemory: 7}, retention.At{Cut: now}, retention.ByCommand); err != nil {
 		t.Fatal(err)
 	}
 	if count(t, db, `SELECT COUNT(*) FROM bus_messages`) != 4 || count(t, db, `SELECT COUNT(*) FROM memory_entries`) != 0 || count(t, db, `SELECT COUNT(*) FROM rooms_rooms`) != 2 {
@@ -169,7 +170,7 @@ func TestAFailedBatchKeepsWhatWasCommitted(t *testing.T) {
 		return tx.Commit()
 	}})
 	bus := config.Retention{config.RetainBus: 30}
-	res, err := retention.Pass(context.Background(), db, app.RetentionKinds(), bus, now, retention.ByServer)
+	res, err := retention.Pass(context.Background(), db, app.RetentionKinds(), bus, retention.At{Cut: now}, retention.ByServer)
 	restore()
 	if !errors.Is(err, boom) {
 		t.Fatalf("err %v, want the failed commit", err)
@@ -180,7 +181,7 @@ func TestAFailedBatchKeepsWhatWasCommitted(t *testing.T) {
 	if n := count(t, db, `SELECT COUNT(*) FROM bus_messages`); n != 451-retention.BatchRows {
 		t.Fatalf("%d messages left, want %d", n, 451-retention.BatchRows)
 	}
-	if _, err := retention.Pass(context.Background(), db, app.RetentionKinds(), bus, now, retention.ByServer); err != nil {
+	if _, err := retention.Pass(context.Background(), db, app.RetentionKinds(), bus, retention.At{Cut: now}, retention.ByServer); err != nil {
 		t.Fatal(err)
 	}
 	if n := count(t, db, `SELECT COUNT(*) FROM bus_messages`); n != 1 {
@@ -254,5 +255,260 @@ func TestTheKindsAreTheSettings(t *testing.T) {
 	}
 	if strings.Join(got, ",") != strings.Join(config.RetentionKinds, ",") {
 		t.Fatalf("kinds %v, settings %v", got, config.RetentionKinds)
+	}
+}
+
+func state(t *testing.T, db *store.DB, kind string) retention.State {
+	t.Helper()
+	s, err := retention.ReadState(context.Background(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s[kind]
+}
+
+func finished(t *testing.T, db *store.DB, id string, at time.Time) {
+	t.Helper()
+	ts := at.UTC().Format(time.RFC3339)
+	exec(t, db, `INSERT INTO bus_messages (id, to_project, status, claimed_by, completed_at, created_at, received_at, subject, body)
+		VALUES (?, 'p', 'done', 'w', ?, ?, ?, 's', 'b')`, id, ts, old, old)
+}
+
+// TestTheClockGuardSkipsWhenTheClockIsBehind: a pass whose clock is behind
+// the last recorded pass, or behind a time already stored in any kind, removes
+// nothing, records why and keeps the last finished pass; a clock equal to
+// that time is not behind, and the pass runs.
+func TestTheClockGuardSkipsWhenTheClockIsBehind(t *testing.T) {
+	bus := config.Retention{config.RetainBus: 30}
+	kinds := app.RetentionKinds()
+	ctx := context.Background()
+
+	t.Run("behind the last pass", func(t *testing.T) {
+		db := open(t)
+		if _, err := retention.Pass(ctx, db, kinds, bus, retention.At{Cut: now}, retention.ByServer); err != nil {
+			t.Fatal(err)
+		}
+		finished(t, db, "late", now.Add(-40*24*time.Hour))
+		res, err := retention.Pass(ctx, db, kinds, bus, retention.At{Cut: now.Add(-time.Second)}, retention.ByCommand)
+		if err != nil || res[0].Skipped == "" || !strings.Contains(res[0].Skipped, "behind the last recorded bus pass") || res[0].Tally.Rows != 0 {
+			t.Fatalf("one second behind: %+v %v", res[0], err)
+		}
+		if res[1].Skipped != "" || res[1].Days != 0 {
+			t.Fatalf("an off kind reports a skip: %+v", res[1])
+		}
+		if n := count(t, db, `SELECT COUNT(*) FROM bus_messages`); n != 1 {
+			t.Fatalf("%d messages after a skipped pass, want 1", n)
+		}
+		if s := state(t, db, "bus"); !s.PassAt.Equal(now) || s.PassBy != retention.ByServer || !strings.HasPrefix(s.Problem, "skipped: the clock") || s.TriedBy != retention.ByCommand {
+			t.Fatalf("recorded %+v", s)
+		}
+		// Survey (the dry run) says the same.
+		sv, err := retention.Survey(ctx, db, kinds, bus, retention.At{Cut: now.Add(-time.Second)})
+		if err != nil || sv[0].Skipped == "" || sv[0].Tally.Rows != 0 {
+			t.Fatalf("survey: %+v %v", sv[0], err)
+		}
+		res, err = retention.Pass(ctx, db, kinds, bus, retention.At{Cut: now}, retention.ByServer)
+		if err != nil || res[0].Skipped != "" || res[0].Tally.Rows != 1 {
+			t.Fatalf("at the last pass's own time: %+v %v", res[0], err)
+		}
+		if s := state(t, db, "bus"); s.Problem != "" || !s.TriedAt.IsZero() {
+			t.Fatalf("a finished pass kept the problem: %+v", s)
+		}
+	})
+
+	t.Run("behind a stored time", func(t *testing.T) {
+		db := open(t)
+		finished(t, db, "gone", now.Add(-40*24*time.Hour))
+		// A memory entry the server stored one millisecond after the clock:
+		// the bus pass skips too, because the clock is the same clock.
+		exec(t, db, `INSERT INTO memory_entries (id, digest, summary, body, machine_id, created_at, created_ms, received_ms, updated_ms)
+			VALUES ('m', 'd', 's', 'b', 'machine-a', ?, 1, 1, ?)`, old, now.UnixMilli()+1)
+		res, err := retention.Pass(ctx, db, kinds, bus, retention.At{Cut: now}, retention.ByServer)
+		if err != nil || !strings.Contains(res[0].Skipped, "already stored in memory") {
+			t.Fatalf("behind by 1 ms: %+v %v", res[0], err)
+		}
+		res, err = retention.Pass(ctx, db, kinds, bus, retention.At{Cut: now.Add(time.Millisecond)}, retention.ByServer)
+		if err != nil || res[0].Skipped != "" || res[0].Tally.Rows != 1 {
+			t.Fatalf("equal to the stored time: %+v %v", res[0], err)
+		}
+		// A finished message from the future, by its completion time.
+		finished(t, db, "ahead", now.Add(time.Hour))
+		if res, _ := retention.Pass(ctx, db, kinds, bus, retention.At{Cut: now.Add(time.Hour - time.Second)}, retention.ByServer); !strings.Contains(res[0].Skipped, "already stored in bus") {
+			t.Fatalf("behind a completion: %+v", res[0])
+		}
+		// The guard reads Wall when it is set, and the cutoff Cut.
+		if res, _ := retention.Pass(ctx, db, kinds, bus, retention.At{Cut: now.Add(time.Hour), Wall: now}, retention.ByServer); res[0].Skipped == "" {
+			t.Fatalf("the guard read Cut, not Wall: %+v", res[0])
+		}
+	})
+}
+
+// TestTheTimerCountsOnTheMonotonicClock: the server's timer counts each
+// pass's time from its start on the monotonic clock, so the system clock
+// stepping forward while it runs moves no cutoff; and stepping back below the
+// last pass skips the pass, with one log line that says why.
+func TestTheTimerCountsOnTheMonotonicClock(t *testing.T) {
+	kinds := app.RetentionKinds()
+	bus := config.Retention{config.RetainBus: 7}
+	run := func(t *testing.T, db *store.DB, wall func(calls int) time.Time) ([]retention.Result, string) {
+		t.Helper()
+		var log syncBuf
+		var mu sync.Mutex
+		calls := 0
+		passes := make(chan []retention.Result, 1)
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			retention.Run(ctx, db, kinds, bus, slog.New(slog.NewTextHandler(&log, nil)), retention.Options{
+				First: time.Millisecond, Every: time.Hour,
+				Now: func() time.Time {
+					mu.Lock()
+					defer mu.Unlock()
+					calls++
+					return wall(calls)
+				},
+				Since: func() time.Duration { return time.Minute },
+				Passed: func(r []retention.Result, err error) {
+					if err != nil {
+						t.Errorf("pass: %v", err)
+					}
+					passes <- r
+				},
+			})
+		}()
+		r := <-passes
+		cancel()
+		<-done
+		return r, log.String()
+	}
+
+	t.Run("forward", func(t *testing.T) {
+		db := open(t)
+		finished(t, db, "young", now.Add(-24*time.Hour))  // 1 day old by the real time
+		finished(t, db, "old", now.Add(-10*24*time.Hour)) // 10 days old
+		// The system clock reads now at start, then a year ahead.
+		res, _ := run(t, db, func(calls int) time.Time {
+			if calls == 1 {
+				return now
+			}
+			return now.Add(365 * 24 * time.Hour)
+		})
+		if res[0].Skipped != "" || res[0].Tally.Rows != 1 {
+			t.Fatalf("pass after a forward step: %+v", res[0])
+		}
+		var id string
+		if err := db.QueryRow(`SELECT id FROM bus_messages`).Scan(&id); err != nil || id != "young" {
+			t.Fatalf("left %q (%v), want the young message", id, err)
+		}
+		if s := state(t, db, "bus"); !s.PassAt.Equal(now.Add(time.Minute)) {
+			t.Fatalf("recorded the pass at %v, want start + elapsed", s.PassAt)
+		}
+	})
+
+	t.Run("back", func(t *testing.T) {
+		db := open(t)
+		if _, err := retention.Pass(context.Background(), db, kinds, bus, retention.At{Cut: now}, retention.ByServer); err != nil {
+			t.Fatal(err)
+		}
+		finished(t, db, "old", now.Add(-10*24*time.Hour))
+		// The system clock reads now at start, then two hours back.
+		res, log := run(t, db, func(calls int) time.Time {
+			if calls == 1 {
+				return now
+			}
+			return now.Add(-2 * time.Hour)
+		})
+		if !strings.Contains(res[0].Skipped, "behind the last recorded bus pass") || res[0].Tally.Rows != 0 {
+			t.Fatalf("pass after a backward step: %+v", res[0])
+		}
+		if n := count(t, db, `SELECT COUNT(*) FROM bus_messages`); n != 1 {
+			t.Fatalf("%d messages, want the old one kept", n)
+		}
+		if strings.Count(log, "msg=") != 1 || !strings.Contains(log, "level=WARN") || !strings.Contains(log, "retention pass skipped, nothing removed: the clock") {
+			t.Fatalf("log:\n%s", log)
+		}
+	})
+}
+
+// TestOneKindFailingStopsOnlyItself: a kind that fails stops alone; the
+// other kinds run and record their pass, the failed one records why and keeps
+// its last finished pass, the next pass finishes it, and the server's timer
+// logs one line per pass and waits its full interval between them.
+func TestOneKindFailingStopsOnlyItself(t *testing.T) {
+	db := open(t)
+	seed(t, db, 5)
+	boom := errors.New("memory lane on fire")
+	kinds := app.RetentionKinds()
+	broken := append(kinds[:0:0], kinds...)
+	if broken[1].Kind != config.RetainMemory {
+		t.Fatalf("kind 1 is %s", broken[1].Kind)
+	}
+	broken[1].Prune = func(context.Context, *sql.Tx, time.Time, int) (feature.Tally, error) { return feature.Tally{}, boom }
+
+	res, err := retention.Pass(context.Background(), db, broken, allOn, retention.At{Cut: now}, retention.ByServer)
+	if !errors.Is(err, boom) || !strings.Contains(err.Error(), "retention memory") {
+		t.Fatalf("err %v, want memory's", err)
+	}
+	if res[0].Tally.Rows != 5 || res[0].Err != nil || res[2].Tally.Rows != 1 || res[2].Err != nil || !errors.Is(res[1].Err, boom) {
+		t.Fatalf("results %+v", res)
+	}
+	if n := count(t, db, `SELECT COUNT(*) FROM memory_entries`); n != 5 {
+		t.Fatalf("%d entries, want all 5 kept", n)
+	}
+	if s := state(t, db, "bus"); !s.PassAt.Equal(now) || s.Removed.Rows != 5 || s.Problem != "" {
+		t.Fatalf("bus recorded %+v", s)
+	}
+	if s := state(t, db, "rooms"); !s.PassAt.Equal(now) || s.Removed.Rows != 1 {
+		t.Fatalf("rooms recorded %+v", s)
+	}
+	if s := state(t, db, "memory"); !s.PassAt.IsZero() || !strings.HasPrefix(s.Problem, "stopped: retention memory: memory lane on fire") || !s.TriedAt.Equal(now) {
+		t.Fatalf("memory recorded %+v, want no finished pass and the problem", s)
+	}
+
+	// The server's timer: one line per pass, a full interval apart.
+	var log syncBuf
+	var mu sync.Mutex
+	var at []time.Time
+	enough := make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	const every = 20 * time.Millisecond
+	go func() {
+		defer close(done)
+		retention.Run(ctx, db, broken, allOn, slog.New(slog.NewTextHandler(&log, nil)), retention.Options{
+			First: time.Millisecond, Every: every, Now: func() time.Time { return now.Add(time.Second) },
+			Passed: func(_ []retention.Result, err error) {
+				mu.Lock()
+				defer mu.Unlock()
+				if !errors.Is(err, boom) {
+					t.Errorf("timer pass err %v", err)
+				}
+				if at = append(at, time.Now()); len(at) == 3 {
+					close(enough)
+				}
+			},
+		})
+	}()
+	<-enough
+	cancel()
+	<-done
+	mu.Lock()
+	defer mu.Unlock()
+	if lines := strings.Count(log.String(), `msg="retention pass`); lines != len(at) || strings.Count(log.String(), "msg=") != len(at) {
+		t.Fatalf("%d passes, %d log lines:\n%s", len(at), lines, log.String())
+	}
+	for i := 1; i < len(at); i++ {
+		if gap := at[i].Sub(at[i-1]); gap < every {
+			t.Fatalf("passes %v apart, want at least %v", gap, every)
+		}
+	}
+
+	// Mended, the next pass finishes memory and clears its problem.
+	if _, err := retention.Pass(context.Background(), db, kinds, allOn, retention.At{Cut: now.Add(2 * time.Second)}, retention.ByServer); err != nil {
+		t.Fatal(err)
+	}
+	if s := state(t, db, "memory"); s.Problem != "" || s.Removed.Rows != 5 || s.PassAt.IsZero() {
+		t.Fatalf("memory recorded %+v after the mend", s)
 	}
 }
