@@ -11,9 +11,12 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/hive-controls/ops-cockpit/internal/feature"
 	"github.com/hive-controls/ops-cockpit/internal/httpapi"
 	"github.com/hive-controls/ops-cockpit/internal/store"
 	"github.com/hive-controls/ops-kit/cockpitapi"
@@ -72,5 +75,61 @@ func RequireBusy(tb testing.TB, status int, h http.Header, body []byte) {
 	if status != http.StatusServiceUnavailable || h.Get("Retry-After") != strconv.Itoa(httpapi.BusyRetryAfterSeconds) ||
 		eb.Error != "the server's database is busy" || eb.Hint != "try again in a moment" {
 		tb.Errorf("not the shared busy answer: %d Retry-After %q %+v", status, h.Get("Retry-After"), eb)
+	}
+}
+
+// Prune runs a lane's retention rule as a pass does: Prune in write
+// transactions of at most limit rows until one removes nothing. It returns the
+// sum and how many transactions removed something.
+func Prune(tb testing.TB, db *store.DB, r *feature.Retention, cutoff time.Time, limit int) (feature.Tally, int) {
+	tb.Helper()
+	var total feature.Tally
+	batches := 0
+	for {
+		var t feature.Tally
+		if err := db.Writes().Do(context.Background(), func(ctx context.Context, tx *sql.Tx) error {
+			var err error
+			t, err = r.Prune(ctx, tx, cutoff, limit)
+			return err
+		}); err != nil {
+			tb.Fatal(err)
+		}
+		if t.Empty() {
+			return total, batches
+		}
+		total.Add(t)
+		batches++
+	}
+}
+
+// Survey runs a lane's retention survey on db.
+func Survey(tb testing.TB, db *store.DB, r *feature.Retention, cutoff time.Time) feature.Tally {
+	tb.Helper()
+	t, err := r.Survey(context.Background(), db, cutoff)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	return t
+}
+
+// PlanUses fails unless the query plan of query uses index.
+func PlanUses(tb testing.TB, db *store.DB, index, query string, args ...any) {
+	tb.Helper()
+	rows, err := db.Query("EXPLAIN QUERY PLAN "+query, args...)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			tb.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	if got := strings.Join(plan, " | "); !strings.Contains(got, index) {
+		tb.Fatalf("the plan does not use %s: %s", index, got)
 	}
 }

@@ -11,6 +11,7 @@ ops-cockpit serve      serve the HTTP API and the web app (ops-cockpit serve -h 
 ops-cockpit token      issue, list and revoke per-machine tokens
 ops-cockpit nodes      forget a machine's stored inventory
 ops-cockpit backup     write a consistent copy of the database while the server runs
+ops-cockpit prune      count old data by the retention ages; remove it with --yes
 ops-cockpit version    print the version and the wire-contract version
 ```
 
@@ -30,6 +31,7 @@ Each setting comes from its flag, then its environment variable, then the defaul
 | `--public-origin` | `OPS_COCKPIT_PUBLIC_ORIGIN` | the listen address on a loopback bind; required otherwise |
 | `--session-idle-timeout` | `OPS_COCKPIT_SESSION_IDLE_TIMEOUT` | `30m` |
 | `--session-max-lifetime` | `OPS_COCKPIT_SESSION_MAX_LIFETIME` | `12h` |
+| `--retain-bus-days`, `--retain-memory-days`, `--retain-rooms-days` | `OPS_COCKPIT_RETAIN_BUS_DAYS`, `OPS_COCKPIT_RETAIN_MEMORY_DAYS`, `OPS_COCKPIT_RETAIN_ROOMS_DAYS` | `0` (off: kept for ever); else 7 to 3650 days ([deployment.md](deployment.md#retention)) |
 
 ### Secrets
 
@@ -118,7 +120,7 @@ ops-cockpit token revoke --all --data-dir <dir>              # revoke every toke
 ```
 
 - The commands may run while the server runs. An issued or revoked token is in effect for the server's next request, and an event stream opened with a revoked token ends within one ping interval (25 s) plus the time the credential check takes (it can wait up to the database's 10 s busy timeout).
-- `token issue` creates the database when the data directory has none. `token list`, `token revoke`, `nodes forget` and `backup` open an existing database only, and fail with a message that names `--data-dir` (creating nothing) when there is none, so a mistyped directory is an error and not an empty database.
+- `token issue` creates the database when the data directory has none. `token list`, `token revoke`, `nodes forget`, `backup` and `prune` open an existing database only, and fail with a message that names `--data-dir` (creating nothing) when there is none, so a mistyped directory is an error and not an empty database.
 - On the machine, store each token under that machine's own secret reference (the kit's `OPSKIT_COCKPIT_INGEST_TOKEN`). "Last used" times are written about every 30 seconds.
 - **A lost pepper.** A database without its pepper cannot verify any machine token. The server never generates a new pepper over a database that records one: `serve` and `token issue` then refuse and name the recovery, `ops-cockpit token revoke --all`, which revokes every machine token so that a new pepper can be adopted. Then issue new tokens. `token list` and `token revoke` need no pepper.
 
@@ -141,7 +143,7 @@ Agents on different machines send each other addressed messages. `internal/bus`'
 - **Who sent it.** The stamped `machine_id` is the only sender field the server checks. `from_agent` and `from_project` are the sender's own words.
 - **List** (`GET /v1/bus/messages`, read tier): newest arrival first, paged with the opaque `next_cursor` / `cursor`.
 - With no `cockpit.machine_id` configured, or one the server would refuse, the kit sends nothing: the message waits in its local outbox.
-- **Retention:** none. Messages are never deleted.
+- **Retention:** off by default. With `--retain-bus-days N` a `done` or `failed` message is deleted N days after it finished; an unread or in-progress one never is (`internal/bus/retention.go`).
 
 ## Fleet memory
 
@@ -151,7 +153,7 @@ Machines push curated memory entries; any machine, or a signed-in browser, searc
 - **Search** (`GET /v1/memory/search?q=&limit=&repo=`, read tier): the query is plain text, never search syntax; every word must match, and the uppercase words `AND`, `OR`, `NOT`, `NEAR` are dropped. An entry whose summary holds every word ranks ahead of the rest; within each group BM25 (summary weighted over body) times `(0.8 + 0.2 x recency)` orders the best 1,000 matches, so relevance decides and an old exact match is not buried. `limit` defaults to 10 and is at most 100; `repo` is an exact match of at most 256 bytes. At most four searches run at once and one caller holds at most two; a search waits up to 250 ms for a slot, then answers `503` with `Retry-After`, and is cut off after 2 s. The index is SQLite FTS5 (`unicode61`): words are whole tokens, so there is no substring or prefix matching, and unsegmented scripts (for example Japanese) match only as whole runs.
 - **Read** (`GET /v1/memory/{id}`): the exact id.
 - **Bounds**, counted on decoded text: body 128 KiB, narrative 16 KiB, summary 4 KiB, 32 tags of 128 B (the contract's `limits.go`); over a bound is `413`. A search hit whose narrative or body was shortened carries `"truncated": true`; the whole entry is at `GET /v1/memory/{id}`. The machine label shown is the one from the machine's latest inventory push; a label a pusher sends is stored and not served.
-- **Retention:** none. Entries are never deleted, so the database, its full-text index (about as large as the entries) and its backups grow with every distinct entry and every edited re-push. Measured on a Windows workstation: 10,000 entries about 19 MiB; 100,000 entries about 182 MiB, with a search p50 of 53 ms and p95 of 157 ms.
+- **Retention:** off by default, and then entries are never deleted, so the database, its full-text index (about as large as the entries) and its backups grow with every distinct entry and every edited re-push. With `--retain-memory-days N` an entry is deleted N days after the server last stored a change to it; an identical re-push is no change (`internal/memory/retention.go`). Measured on a Windows workstation: 10,000 entries about 19 MiB; 100,000 entries about 182 MiB, with a search p50 of 53 ms and p95 of 157 ms.
 
 ## Rooms
 
@@ -192,7 +194,7 @@ The script fails, and does not skip, when the pinned kit has no suite, when the 
 
 ## Known gaps
 
-- No retention for bus messages and memory entries, and no write quota per machine.
+- No write quota per machine. Retention covers finished bus messages, memory entries and closed rooms; the transcripts of open rooms, ended turns and room requests are kept for ever. The web app does not show the retention state (the contract has no field for it; `ops-cockpit prune --dry-run` does). With rooms retention on, the server departs from the contract's "a closed room keeps its transcript" after the age: the room then reads as unknown (`404`).
 - TLS certificate reload without a restart.
 - `If-None-Match` with a list of ETags (only a single exact ETag revalidates).
 - The web app has no views yet for the armoury, the architecture and approvals.

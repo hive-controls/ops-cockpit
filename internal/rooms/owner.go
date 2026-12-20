@@ -624,7 +624,8 @@ func applyPause(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects, in 
 
 // applyClose is the action close: the room is closed for good and takes nothing more.
 // Its queued turns are cancelled and its running ones end (a seat cannot post to a
-// closed room), as replied or silent by what the seat posted since they started; the transcript and the latest brief stay readable. Its
+// closed room), as replied or silent by what the seat posted since they started; the transcript and the latest brief stay readable
+// (until retention, when the operator set it, deletes the closed room: retention.go). Its
 // pending and open invites are revoked, and its discussion ends with no line of its
 // own (contract 1.8). A closed room answers 2xx.
 func applyClose(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects, in *cockpitapi.RoomOwnerRequest, resp *cockpitapi.RoomOwnerResponse) error {

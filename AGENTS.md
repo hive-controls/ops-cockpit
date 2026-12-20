@@ -7,13 +7,14 @@
 ## Layout
 
 - `cmd/ops-cockpit` — subcommands; loads config, scrubs token env vars, calls `app.Run`.
-- `internal/app` — composition: `wiring.go` is the ONE feature list (fixed order: session, bus, memory, nodes, rooms, stream); `app.go` builds the stream and session services once, opens the store, builds the verifier chain and `feature.Deps` once, runs the server.
+- `internal/app` — composition: `wiring.go` is the ONE feature list (fixed order: session, bus, memory, nodes, rooms, stream, retention); `app.go` builds the stream and session services once, opens the store, builds the verifier chain and `feature.Deps` once, runs the server.
 - `internal/feature` — the shared lines: `Deps`, `Feature`, `Publisher` (+ `NopPublisher`), `Contacts` (last authenticated contact per machine, read from `Deps.Contacts`; the sessions lane implements it), `Keys` (a key for one purpose derived from the session key, read from `Deps.Keys`; the sessions lane implements it, the rooms lane derives its invite codes from it) and `Labels` (the one source of machine labels, read from `Deps.Labels`; the nodes lane implements it as `nodes.NewLabels`, `internal/app` wires it). A lane never imports another lane: what two lanes need of each other is a line here.
 - `internal/config` — the one typed config; flag > environment > default, documented in its package comment.
 - `internal/auth` — the `Verifier` seam, `Chain`, tiers, principals, static tier tokens.
 - `internal/httpapi` — `Router` (every route declares its tier; API 404/405; web fallback), `WriteError`/`WriteJSON`, middleware chain, and the three shared answers: `ReadJSON` (the one bounded JSON body reader: 413 / 400 in the `ErrorBody` shape), `WriteBusy` / `WriteUnavailable` (the one 503 with `Retry-After`) and `WriteDatabaseError` (the one rule of what a client is told when a lane's database work failed: busy, a spent write budget or an ended context is that 503, anything else a 500). The chain caps every body at `cockpitapi.MaxRequestBytes`, the contract's one whole-request cap; a route may apply a smaller cap, never a larger one.
 - `internal/server` — core routes (`/v1/meta`, `/healthz`), feature registration, capabilities, TLS (HTTP/2), shutdown.
 - `internal/store` — SQLite, per-feature forward-only migrations, owner-only permissions; `IsBusy` (the one busy-database test), `Open` (creates the database) and `OpenExisting` (never creates one: commands that only read or remove use it); `Backup` (the copy `ops-cockpit backup` writes: `VACUUM INTO` on a read-only connection of its own, no migration, no write to the database, so it needs neither the gate nor `Unguarded()`); `DB` (the handle `Open` returns: it owns the database's one first-come-first-served write gate, `Writes()`, and offers reads plus the named escape hatch `Unguarded()`; it does not embed `*sql.DB`, so `Exec` and `BeginTx` are not reachable from a lane) and `WriteTimeout`, the one budget of a write request. The gate covers one process: operator commands open a handle of their own and write on SQLite's lock.
+- `internal/retention` — runs the retention rules the lanes write (`feature.Retention`: each lane's `retention.go` is the exact rule on its own tables) for the kinds the operator gave an age (`--retain-<kind>-days`, off by default): the server's hourly pass in batches through the write gate, each kind on its own and behind a clock guard (a clock behind what is stored skips the pass), and `ops-cockpit prune [--dry-run | --yes]`; it owns `retention_state` (the server's ages, each kind's last pass, and a later pass that did not finish it) and serves no route.
 - `internal/noticegen` — generates `THIRD_PARTY_NOTICES` from the Go modules the release targets link and `web/bundled-packages.json` (written by the UI build: the npm packages in the bundle); its test fails when the file is stale.
 - `internal/web` — the embedded app: `dist/` (git-ignored build output of `web/`) or, when it has no `index.html`, the committed `fallback/` page that says the build has no UI.
 - `web/` — the UI source (React, TypeScript, Vite); `web/src/generated/cockpitapi.ts` is generated from the contract by `internal/tsgen` and must not be edited.
@@ -59,7 +60,7 @@ The content-security policy is strict and same-origin: `script-src 'self'`, `sty
 
 ## Known gaps (decided, not in the current scope)
 
-- No retention for bus messages and memory entries; no write quota per machine.
+- No write quota per machine. Retention does not cover open rooms' transcripts, ended turns or room requests, and the web app cannot show its state (the contract has no field for it).
 - UI: Armoury, architecture, approvals; the `parity.json` check does not verify CLI verbs against `opskit help` (the kit is not available to this repository's CI).
 - TLS certificate reload without restart.
 - `If-None-Match` with a list of ETags (only a single exact ETag revalidates).

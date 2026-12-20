@@ -54,9 +54,21 @@
 //	--public-origin       OPS_COCKPIT_PUBLIC_ORIGIN            see Public origin
 //	--session-idle-timeout OPS_COCKPIT_SESSION_IDLE_TIMEOUT    30m
 //	--session-max-lifetime OPS_COCKPIT_SESSION_MAX_LIFETIME    12h
+//	--retain-bus-days     OPS_COCKPIT_RETAIN_BUS_DAYS          0 (off)
+//	--retain-memory-days  OPS_COCKPIT_RETAIN_MEMORY_DAYS       0 (off)
+//	--retain-rooms-days   OPS_COCKPIT_RETAIN_ROOMS_DAYS        0 (off)
 //
 // The admin subcommands (ops-cockpit token ...) take only --data-dir and
 // --token-pepper-file with the same variables; see BindStoreFlags.
+//
+// # Retention
+//
+// Each --retain-<kind>-days is a whole number of days. 0, the default, is off:
+// that kind is kept for ever, and an upgrade never deletes anything. Any other
+// value is at least MinRetentionDays and at most MaxRetentionDays; see
+// internal/retention for what each kind removes and why the minimum is what it
+// is. ops-cockpit prune takes the same three settings with the same variables
+// (BindRetentionFlags), so a hand pass uses the server's ages.
 //
 // # Public origin
 //
@@ -166,6 +178,40 @@ const (
 	MaxSessionMaxLifetime     = 30 * 24 * time.Hour
 )
 
+// Retention limits; see Retention. The minimum is seven times the longest
+// window the wire contract names (24 hours: a bus lease, an invite, a
+// request, a silent seat), so a machine that is away for a week loses nothing
+// it has not seen.
+const (
+	MinRetentionDays = 7
+	MaxRetentionDays = 3650
+)
+
+// The kinds of data that age out, by the name of their setting. Each is the
+// Kind of one lane's feature.Retention.
+const (
+	RetainBus    = "bus"
+	RetainMemory = "memory"
+	RetainRooms  = "rooms"
+)
+
+// RetentionKinds are the kinds, in the order they are reported.
+var RetentionKinds = []string{RetainBus, RetainMemory, RetainRooms}
+
+// Retention is the age, in days, after which each kind is removed; a kind
+// that is absent or 0 is kept for ever.
+type Retention map[string]int
+
+// On reports whether any kind has an age.
+func (r Retention) On() bool {
+	for _, d := range r {
+		if d > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // Config is the server configuration.
 type Config struct {
 	Listen         string
@@ -190,6 +236,9 @@ type Config struct {
 	PublicOrigin       string
 	SessionIdleTimeout time.Duration
 	SessionMaxLifetime time.Duration
+
+	// Retention is the age per kind; see Retention.
+	Retention Retention
 
 	// Sources says where each secret came from, by its name (READ_TOKEN,
 	// LOGIN_SECRET, ...): SourceEnvironment or SourceFile; a secret that is
@@ -276,7 +325,11 @@ func Load(args []string, getenv func(string) string, output io.Writer) (Config, 
 	fs.StringVar(&c.PublicOrigin, "public-origin", or("PUBLIC_ORIGIN", ""), "origin browsers use, scheme://host[:port]; required off loopback or behind a proxy")
 	fs.DurationVar(&c.SessionIdleTimeout, "session-idle-timeout", idle, "a session ends after this long with no request and no open event stream")
 	fs.DurationVar(&c.SessionMaxLifetime, "session-max-lifetime", lifetime, "a session ends this long after sign-in")
+	loadRetention := BindRetentionFlags(fs, getenv)
 	if err := fs.Parse(args); err != nil {
+		return Config{}, err
+	}
+	if c.Retention, err = loadRetention(); err != nil {
 		return Config{}, err
 	}
 	if fs.NArg() > 0 {
@@ -626,6 +679,77 @@ func BindStoreFlags(fs *flag.FlagSet, getenv func(string) string) func() (StoreS
 		}
 		return s, nil
 	}
+}
+
+// BindRetentionFlags registers --retain-<kind>-days for every kind on fs, each
+// defaulting to its OPS_COCKPIT_RETAIN_<KIND>_DAYS variable and then to 0
+// (off), and returns the loader to call after fs.Parse. serve and ops-cockpit
+// prune both use it, so both read the same settings.
+func BindRetentionFlags(fs *flag.FlagSet, getenv func(string) string) func() (Retention, error) {
+	type setting struct {
+		kind, env string
+		days      *int
+		envErr    error
+	}
+	all := make([]*setting, 0, len(RetentionKinds))
+	for _, k := range RetentionKinds {
+		s := &setting{kind: k, env: envPrefix + "RETAIN_" + strings.ToUpper(k) + "_DAYS", days: new(int)}
+		def := 0
+		if v := getenv(s.env); v != "" {
+			n, err := strconv.Atoi(strings.TrimSpace(v))
+			if err != nil {
+				s.envErr = fmt.Errorf("%s=%q is not a whole number of days", s.env, v)
+			}
+			def = n
+		}
+		fs.IntVar(s.days, "retain-"+k+"-days", def, retentionHelp[k]+" (0: keep for ever; else at least "+strconv.Itoa(MinRetentionDays)+")")
+		all = append(all, s)
+	}
+	return func() (Retention, error) {
+		r := Retention{}
+		for _, s := range all {
+			if s.envErr != nil && !flagSet(fs, "retain-"+s.kind+"-days") {
+				return nil, s.envErr
+			}
+			if err := checkRetentionDays(s.kind, *s.days); err != nil {
+				return nil, err
+			}
+			r[s.kind] = *s.days
+		}
+		return r, nil
+	}
+}
+
+// retentionHelp says what each kind's setting removes, for its flag's help.
+var retentionHelp = map[string]string{
+	RetainBus:    "remove a finished (done or failed) bus message this many days after it finished",
+	RetainMemory: "remove a memory entry this many days after the server last stored a change to it",
+	RetainRooms:  "remove a closed room, with everything in it, this many days after it closed",
+}
+
+func checkRetentionDays(kind string, days int) error {
+	switch {
+	case days == 0:
+		return nil
+	case days < 0:
+		return fmt.Errorf("--retain-%s-days %d is negative; use 0 to keep %s for ever", kind, days, kind)
+	case days < MinRetentionDays:
+		return fmt.Errorf("--retain-%s-days %d is shorter than the minimum of %d days, which protects a machine that was away for a week; use 0 to keep %s for ever", kind, days, MinRetentionDays, kind)
+	case days > MaxRetentionDays:
+		return fmt.Errorf("--retain-%s-days %d is longer than %d days; use 0 to keep %s for ever", kind, days, MaxRetentionDays, kind)
+	}
+	return nil
+}
+
+// flagSet reports whether name was given on the command line.
+func flagSet(fs *flag.FlagSet, name string) bool {
+	found := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == name {
+			found = true
+		}
+	})
+	return found
 }
 
 // UnsetTokenEnv removes the secret-value variables from this process's
