@@ -37,7 +37,7 @@ func TestVersion(t *testing.T) {
 	if code := run(context.Background(), []string{"version"}, noenv, &out, &out); code != 0 {
 		t.Fatalf("exit %d", code)
 	}
-	if !strings.HasPrefix(out.String(), "ops-cockpit ") || !strings.Contains(out.String(), "contract 1.7") {
+	if !strings.HasPrefix(out.String(), "ops-cockpit ") || !strings.Contains(out.String(), "contract 1.8") {
 		t.Fatalf("output %q", out.String())
 	}
 }
