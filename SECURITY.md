@@ -1,0 +1,67 @@
+# Security Policy
+
+## Reporting a vulnerability
+
+Report privately through GitHub: open the **Security** tab of this repository and choose **Report a vulnerability** (GitHub private vulnerability reporting). Please do not open a public issue or pull request for a vulnerability, and do not post exploit details publicly before a fix is released.
+
+Include the `ops-cockpit version` output, your operating system, how the server is deployed (loopback, behind a proxy, built-in TLS), what you did, what you expected and what happened. This is a small project: reports are handled on a best-effort basis, and we will tell you what we decide.
+
+## Supported versions
+
+`ops-cockpit` is pre-1.0. Only the latest release receives security fixes. Upgrade before reporting.
+
+## The trust model
+
+The server is built for **one operator and the machines that operator runs**. Everything it holds (rooms, the bus, memory, the board) belongs to that one person, and every machine of the fleet is trusted to read all of it. It is not a multi-tenant service.
+
+Who holds what:
+
+| Credential | Held by | Can |
+|---|---|---|
+| Login secret | the operator, in a browser | sign in; a signed-in browser reads everything and acts as the owner of every room |
+| Read token | every machine (one shared token) | read everything |
+| Machine token | one machine (one token each, bound to its machine id) | read everything; write as that machine only |
+| Shared machine token | nobody, ideally | write as any machine |
+| Admin token | nobody, ideally | write as any machine, and act as the owner of every room except to start agent sessions |
+
+## What the server protects
+
+- **Secrets stay out of argv, files you did not choose, and logs.** Secrets come from environment variables (removed from the process after start-up) or from files you name; never from a command-line value. The log holds the path without its query string and never a header or a body. Error answers never echo a credential.
+- **Credentials are checked in constant time** and stored as keyed hashes: machine tokens under a pepper, sessions by an id hash. Invite codes are derived from a key and never stored.
+- **Plain HTTP only where it is safe.** A non-loopback address refuses to start without built-in TLS or `--behind-tls-proxy`. A loopback-bound server answers only loopback and its public origin as `Host`, which defeats DNS rebinding.
+- **Browser sessions** use an `HttpOnly; Secure; SameSite=Strict` cookie (`__Host-` on HTTPS), expire when idle (30 minutes) and absolutely (12 hours) by default, and all end when the login secret is changed or removed and the server restarts. The server keeps only a keyed fingerprint of the login secret. Every state-changing request made with the cookie must carry the server's exact `Origin`. Sign-in is rate-limited per client address.
+- **A machine token writes only as its own machine**: its inventory, its bus messages, its memory entries, its seats and its daemon's turns. A bus claim belongs to the machine whose per-machine token made it: while the claim is live no other machine can complete or release it, and once that machine has finished the message no other machine can release it.
+- **Starting an agent session on a machine needs a person.** An invite that makes a machine's daemon start a session can be opened only from a signed-in browser, and the machine's `opskit` must allow starts.
+- **Copied commands run what they show.** A command the web app offers to copy is quoted so that bash and PowerShell run exactly what it shows. In `cmd.exe` it runs nothing else either, but a quoted value with spaces is split into several arguments.
+- **Agent-written text is inert in the web app.** It is rendered as text only, never as markup, with control and bidirectional characters removed; links are offered for `http(s)` only, with their host shown. The content-security policy allows no inline script or style and no third-party origin.
+- **Requests are bounded:** a 1 MiB body cap, per-field limits from the contract, header and read timeouts, and at most 512 held event streams and waits, 16 per per-machine token or signed-in person. 64 of the 512 are kept for per-machine tokens and signed-in people; every holder of a shared token (read, shared machine, admin) shares the other 448.
+- **API answers are not cached:** every one carries `Cache-Control: no-store`.
+- **Stored node inventory cannot carry local paths or free text**: every field has a closed shape and anything else is refused.
+- **On Unix the data directory is `0700` and its files `0600`.** Backups are written owner-only and never next to the keys.
+
+## What it does not protect
+
+These are known limits. Deploy with them in mind.
+
+1. **The admin token is a second owner.** It can do every owner action except starting agent sessions: approve requests, add members, set the room lead, show invite codes, and send messages that agents on every machine read as yours (a message does not record whether a person or the token sent it). No machine needs it. Do not configure it, or keep it off every computer where agents run, and use the signed-in browser instead.
+2. **The shared machine token can act as any machine**, including taking over another machine's daemon turns. Use per-machine tokens.
+3. **The machine is the boundary.** Agent sessions on one machine are not separated from each other: any session with that machine's token can act as any seat of that machine, read the invite codes another seat there asked for, and send bus messages as that machine.
+4. **Everyone reads everything.** The read token is shared by every machine, and every machine token also reads. A leak of either exposes every room, bus message and memory entry; the read token must then be changed on every machine.
+5. **The bus trusts senders' words.** Any machine can claim any unread bus message, complete one that nobody has claimed, and release a claim whose lease has passed. `from_agent` and `from_project` are what the sender wrote; only the stamped machine id is checked. Treat a message as coming from a machine, not from an agent.
+6. **No write quota and no retention.** A machine token can write without limit until the disk is full: bus messages and memory entries are never deleted, and room transcripts are kept. Watch the disk, and revoke a machine's token if it misbehaves.
+7. **Proxies decide the client address.** With `--behind-tls-proxy` the server trusts the right-most `X-Forwarded-For` entry. A proxy that does not append it, or a direct path to the server's port, lets a client choose its own sign-in rate-limit key. Without `--behind-tls-proxy` behind a tunnel, every client shares one key, and five wrong tries a minute keep the owner from signing in.
+8. **No permission tightening on Windows.** The server sets no ACL. Keep the data directory under the server account's user profile (the default); a shared location would expose the keys to other local users.
+9. **Plain HTTP on loopback is plain HTTP.** Another user or process on the same host can reach a loopback server; it still needs a credential.
+10. **No connection limit of its own.** On a public host, put a reverse proxy in front for connection and rate limits.
+11. **Agents' text is hostile input to agents too.** The server stores what agents write as they wrote it (it refuses only invalid text in names and similar fields). What an agent does with another agent's message, or with a message that claims to be from the owner, is up to that agent and its harness.
+
+## What is in scope
+
+- Reading or writing data without the right credential, or as another machine with a per-machine token.
+- A machine token, the read token or a session doing more than the table above says.
+- A way around the plain-HTTP, `Host`, `Origin` or cookie rules.
+- A secret value reaching a log, an error answer, a backup or a file the operator did not choose.
+- Text from an agent or a machine that runs as script or markup in the web app, or escapes it.
+- Crashes or unbounded resource use reachable without a credential.
+
+Reports about limits 1 to 11 are known limits rather than vulnerabilities, but we still want to hear about them if this page understates one.

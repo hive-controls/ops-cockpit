@@ -1,0 +1,44 @@
+{
+  "name": "ops-cockpit-web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "ops-cockpit web app. Built output is written to internal/web/dist and embedded by the Go binary; it is never committed.",
+  "scripts": {
+    "tokens": "node scripts/build-tokens.mjs",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . --max-warnings 0",
+    "test": "vitest run",
+    "build": "vite build && node scripts/check-build.mjs",
+    "check:build": "node scripts/check-build.mjs",
+    "e2e": "playwright test",
+    "dev": "vite"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "^5.108.7",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "wouter": "^3.13.0"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@eslint/js": "^9.39.5",
+    "@playwright/test": "^1.66.0",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.15",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "eslint": "^9.39.5",
+    "eslint-plugin-jsx-a11y": "^6.10.2",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.15.0",
+    "jsdom": "^31.3.0",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.76.0",
+    "vite": "^8.4.3",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,272 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-linux:
+    name: Test (ubuntu-latest + cross-compile)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Download modules
+        run: go mod download
+
+      - name: Module Tidy Check
+        run: go mod tidy -diff
+
+      - name: Format
+        run: make fmt-check
+
+      # The authoritative run of the conformance suite: the suite in ops-kit at
+      # the commit go.mod pins (read from the module cache, so there is one pin),
+      # against a server built here and started on loopback. The script fails
+      # when the pinned kit has no suite or the suite did not run. A failure here
+      # must not hide the checks after it (Vet, the tests, the UI), so the step
+      # lets the job go on; the last step of the job fails it again.
+      - name: Conformance suite (pinned ops-kit against this server)
+        id: conformance
+        continue-on-error: true
+        run: sh scripts/conformance.sh
+
+      - name: Vet (Linux, Windows, macOS)
+        run: |
+          go vet ./...
+          GOOS=windows GOARCH=amd64 go vet ./...
+          GOOS=darwin GOARCH=arm64 go vet ./...
+
+      - name: Cross-OS Build Check (CGo-free)
+        run: |
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build ./...
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build ./...
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build ./...
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build ./...
+
+      # The Go side must build and pass with no UI built at all: a fresh clone
+      # has only the placeholder in internal/web/dist (the build then serves a
+      # page saying it has no web UI). Nothing here invokes Node.
+      - name: Go build and test without the UI
+        run: |
+          test ! -e internal/web/dist/index.html
+          go build ./...
+          go test -count=1 ./...
+
+      # The wire types are generated from the pinned contract: this fails when
+      # web/src/generated/cockpitapi.ts differs from what the contract produces.
+      - name: Generated types match the contract
+        run: go test -count=1 -run TestCommittedOutputMatchesContract ./internal/tsgen
+
+      - name: Setup Node (version pinned in .node-version)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Web UI install (locked, no install scripts)
+        working-directory: web
+        run: npm ci --ignore-scripts
+
+      - name: Web UI type check
+        working-directory: web
+        run: npm run typecheck
+
+      - name: Web UI lint
+        working-directory: web
+        run: npm run lint
+
+      - name: Web UI unit and component tests
+        working-directory: web
+        run: npm test
+
+      # Builds into internal/web/dist and runs the build-time checks: no inline
+      # style or script, no fixture data, no third-party origin, size budget. It
+      # also writes web/bundled-packages.json, the npm half of the notices.
+      - name: Web UI build
+        working-directory: web
+        run: npm run build
+
+      # Also fails when the build changed web/bundled-packages.json: the bundle's
+      # packages changed and THIRD_PARTY_NOTICES must be regenerated.
+      - name: Working tree is clean after the UI build
+        run: |
+          git status --porcelain
+          test -z "$(git status --porcelain)"
+
+      # Includes the THIRD_PARTY_NOTICES check with the npm licence texts.
+      - name: Test (race), with the UI embedded
+        env:
+          COCKPIT_REQUIRE_WEB_UI: "1"
+        run: go test -race -count=1 ./...
+
+      # The conformance step above does not stop the job; this is where it
+      # fails the job, so the red X names the conformance suite.
+      - name: Conformance suite FAILED (see the conformance step above)
+        if: always() && steps.conformance.outcome == 'failure'
+        run: |
+          echo "::error::The ops-kit conformance suite failed against this server: see the step 'Conformance suite (pinned ops-kit against this server)'."
+          exit 1
+
+  # The browser tests run beside the job above rather than after it: they need
+  # their own UI build and two browsers, and are the longest part of a run.
+  browser:
+    name: Browser tests (Chromium, WebKit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Setup Node (version pinned in .node-version)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build the binary with the UI
+        run: make build
+
+      - name: Install the browsers
+        working-directory: web
+        run: npx playwright install --with-deps chromium webkit
+
+      - name: Browser tests (CSP, axe, keyboard, themes, real sign-in) against the real binary
+        working-directory: web
+        run: npm run e2e
+
+  cross-os-test:
+    name: Native (${{ matrix.os }})
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'cross-os')
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Download modules
+        shell: bash
+        run: go mod download
+
+      - name: Module Tidy Check
+        shell: bash
+        run: go mod tidy -diff
+
+      # The UI is OS-independent code, but its build and tests touch paths, line
+      # endings and the embed, which is where Windows and macOS differ. The
+      # browser tests stay on Linux.
+      - name: Setup Node (version pinned in .node-version)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Web UI install, type check, lint, tests, build
+        shell: bash
+        working-directory: web
+        run: |
+          npm ci --ignore-scripts
+          npm run typecheck
+          npm run lint
+          npm test
+          npm run build
+
+      - name: Working tree is clean after the UI build
+        shell: bash
+        run: test -z "$(git status --porcelain)"
+
+      - name: Vet
+        shell: bash
+        run: go vet ./...
+
+      # A Windows run once hung here for over 45 minutes. The script stops the
+      # tests after 20 minutes (they take under 10) and lists what was still
+      # running; it also fails when the tests leave a process behind.
+      - name: Test (race), with the UI embedded
+        shell: bash
+        timeout-minutes: 25
+        env:
+          COCKPIT_REQUIRE_WEB_UI: "1"
+        run: sh scripts/ci-time-limit.sh 1200 go test -race -count=1 ./...
+
+      - name: Processes still running (after a failure)
+        if: failure()
+        shell: bash
+        run: sh scripts/ci-time-limit.sh --list
+
+  # Known vulnerabilities in the code paths the binary reaches, with the Go
+  # version go.mod names (the one CI and the release build use).
+  govulncheck:
+    name: Vulnerability check (govulncheck)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+  release-check:
+    name: GoReleaser Config Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Validate GoReleaser config
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: "v2.20.6" # exact: the release tool is not chosen at run time
+          args: check

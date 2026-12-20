@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ops-cockpit — this build has no web UI</title>
+</head>
+<body>
+<main>
+<h1>This build does not include the web UI</h1>
+<p>This ops-cockpit binary was built without the web app, so there is no interface to show here. Nothing on this page is a stand-in for real data.</p>
+<p>To build the binary with the web UI embedded, run this in the source tree (it needs Node.js, at the version pinned in <code>.node-version</code>):</p>
+<pre><code>make build</code></pre>
+<p>The HTTP API does not depend on the UI and is available under <code>/v1/</code>; start with <code>GET /v1/meta</code>.</p>
+</main>
+</body>
+</html>

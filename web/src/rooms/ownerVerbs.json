@@ -1,0 +1,30 @@
+{
+  "source": "ops-kit repository: internal/rooms/owner.go (OwnerActions, the one table of the owner verbs), cmd/opskit/room_owner.go (ownerFlagHelp: which inputs are switches) and cmd/opskit/room.go (the read verbs), as of contract 1.7 (which added invite, show-invite, revoke-invite and set-lead). This file is a copy: it is checked against the commands this screen copies (ownerCommand.test.ts), and it is updated by hand when the kit's table changes. No code here imports the kit.",
+  "command": "opskit room owner",
+  "switches": ["listed", "off"],
+  "repeatable": ["member"],
+  "actions": [
+    { "verb": "create", "action": "create", "required": ["name"], "optional": ["purpose", "member", "budget", "listed"] },
+    { "verb": "add-member", "action": "add_member", "required": ["room", "seat"], "optional": [] },
+    { "verb": "remove-member", "action": "remove_member", "required": ["room", "seat"], "optional": [] },
+    { "verb": "send", "action": "send", "required": ["room", "text"], "optional": ["id"] },
+    { "verb": "force-turn", "action": "force_turn", "required": ["room", "seat"], "optional": [] },
+    { "verb": "pause", "action": "pause", "required": ["room"], "optional": ["off"] },
+    { "verb": "close", "action": "close", "required": ["room"], "optional": [] },
+    { "verb": "mute", "action": "mute", "required": ["room", "seat"], "optional": ["off"] },
+    { "verb": "delete-seat", "action": "delete_seat", "required": ["seat"], "optional": [] },
+    { "verb": "set-budget", "action": "set_budget", "required": ["room", "budget"], "optional": [] },
+    { "verb": "dismiss", "action": "dismiss", "required": ["room"], "optional": ["seq", "turn"], "exactlyOneOf": ["seq", "turn"] },
+    { "verb": "confirm-request", "action": "confirm_request", "required": ["request"], "optional": [] },
+    { "verb": "deny-request", "action": "deny_request", "required": ["request"], "optional": ["reason"] },
+    { "verb": "invite", "action": "invite", "required": ["room", "seat"], "optional": ["brief", "machine", "repo"] },
+    { "verb": "show-invite", "action": "show_invite", "required": ["invite"], "optional": [] },
+    { "verb": "revoke-invite", "action": "revoke_invite", "required": ["invite"], "optional": [] },
+    { "verb": "set-lead", "action": "set_lead", "required": ["room"], "optional": ["seat"] }
+  ],
+  "reads": [
+    { "verb": "opskit room list", "flags": ["seat", "listed", "closed"] },
+    { "verb": "opskit room read", "positional": ["room"], "flags": ["since-seq", "before-seq", "limit"] },
+    { "verb": "opskit room requests", "flags": ["seat"] }
+  ]
+}

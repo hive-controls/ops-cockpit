@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Cockpit</title>
+    <!-- Same-origin and blocking, so the saved theme applies before first paint (no inline script: the CSP forbids it). -->
+    <script src="/theme-init.js"></script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript><p>Cockpit needs JavaScript to run.</p></noscript>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

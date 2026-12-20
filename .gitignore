@@ -1,0 +1,27 @@
+# Build output
+/ops-cockpit
+/ops-cockpit.exe
+/dist/
+
+# Web UI: build output is embedded by the Go binary and never committed. Only
+# the placeholder that keeps the embed pattern valid is tracked (see README).
+/internal/web/dist/*
+!/internal/web/dist/.gitkeep
+/web/node_modules/
+/web/test-results/
+/web/playwright-report/
+
+# Local data directories and databases
+*.db
+*.db-wal
+*.db-shm
+
+# Never commit credentials or TLS material
+*.pem
+*.key
+*.token
+.env
+
+# Generated per machine by `opskit sync` (ops-kit keeps these untracked too)
+/.opskit/kit.lock
+/.agents/hooks.json

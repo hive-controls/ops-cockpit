@@ -1,0 +1,40 @@
+version: 2
+
+# One weekly pull request per ecosystem, so updates stay few and reviewable.
+# An npm update that changes what the UI bundles also needs new notices: run
+# `npm run build` in web/ and `go run ./internal/noticegen -o THIRD_PARTY_NOTICES`
+# on its branch (CI fails until then).
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+    # The ops-kit module carries the wire contract: moving it is a deliberate
+    # change (CONTRIBUTING.md), never part of a weekly update.
+    ignore:
+      - dependency-name: github.com/hive-controls/ops-kit
+    groups:
+      go-modules:
+        patterns:
+          - "*"
+
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+    groups:
+      npm:
+        patterns:
+          - "*"
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+    groups:
+      github-actions:
+        patterns:
+          - "*"

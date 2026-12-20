@@ -1,0 +1,198 @@
+# Reference
+
+What the server serves, what it accepts and how each part behaves. Deployment (shapes, TLS, services, backups, upgrades) is in [deployment.md](deployment.md). The trust model is in [SECURITY.md](../SECURITY.md).
+
+The wire contract is the `cockpitapi` package of [ops-kit](https://github.com/hive-controls/ops-kit), version 1.7, at the version `go.mod` pins. Its doc comments are the rules for every request and answer; this server imports its types and limits and keeps no copy. Each lane's package comment in `internal/` is the detailed specification of that lane.
+
+## Commands
+
+```
+ops-cockpit serve      serve the HTTP API and the web app (ops-cockpit serve -h lists every flag; the variables are in the tables below)
+ops-cockpit token      issue, list and revoke per-machine tokens
+ops-cockpit nodes      forget a machine's stored inventory
+ops-cockpit backup     write a consistent copy of the database while the server runs
+ops-cockpit version    print the version and the wire-contract version
+```
+
+Only `fleet` mode exists (`--mode`); `local` is refused as not implemented.
+
+## Settings
+
+Each setting comes from its flag, then its environment variable, then the default. `internal/config`'s package comment is the full statement.
+
+| Flag | Environment variable | Default |
+|---|---|---|
+| `--listen` | `OPS_COCKPIT_LISTEN` | `127.0.0.1:8740` |
+| `--data-dir` | `OPS_COCKPIT_DATA_DIR` | `<user config dir>/ops-cockpit` (`~/.config` on Linux, `~/Library/Application Support` on macOS, `%AppData%` on Windows) |
+| `--mode` | `OPS_COCKPIT_MODE` | `fleet` |
+| `--tls-cert`, `--tls-key` | `OPS_COCKPIT_TLS_CERT`, `OPS_COCKPIT_TLS_KEY` | none |
+| `--behind-tls-proxy` | `OPS_COCKPIT_BEHIND_TLS_PROXY` | `false` |
+| `--public-origin` | `OPS_COCKPIT_PUBLIC_ORIGIN` | the listen address on a loopback bind; required otherwise |
+| `--session-idle-timeout` | `OPS_COCKPIT_SESSION_IDLE_TIMEOUT` | `30m` |
+| `--session-max-lifetime` | `OPS_COCKPIT_SESSION_MAX_LIFETIME` | `12h` |
+
+### Secrets
+
+Every secret comes from an environment variable holding the value, or from a file named by a flag or a `_FILE` variable (one trailing line ending is removed); never from a flag value, because a command line is visible to other processes. Setting both for one secret is an error. Each secret is at least 32 bytes without whitespace, and no two may be equal. The variables are removed from the server's environment after start-up.
+
+| Secret | Variable / file flag | If not supplied |
+|---|---|---|
+| Login secret (human sign-in) | `OPS_COCKPIT_LOGIN_SECRET` / `--login-secret-file` | Sign-in is off; `POST /v1/session` answers `501`. |
+| Session key (signs the cookie; invite codes are derived from it) | `OPS_COCKPIT_SESSION_KEY` / `--session-key-file` | Generated once as `<data-dir>/session-key` and reused. |
+| Token pepper (hashes machine tokens) | `OPS_COCKPIT_TOKEN_PEPPER` / `--token-pepper-file` | Generated once as `<data-dir>/token-pepper` and reused. |
+| Read, machine, admin tokens | `OPS_COCKPIT_<TIER>_TOKEN` / `--<tier>-token-file` | That tier is absent. |
+
+The start-up log line `"msg":"sessions"` says where each secret came from (`environment`, `file`, `generated`, `reused` or `absent`), never its value.
+
+### Plain HTTP, TLS and proxies
+
+A non-loopback listen address needs one of two options, or the server refuses to start:
+
+1. **Built-in TLS:** `--tls-cert cert.pem --tls-key key.pem`, a certificate and key you supply. A new certificate needs a restart.
+2. **Behind a TLS-terminating proxy or tunnel:** `--behind-tls-proxy`, when a proxy fronts the server and talks plain HTTP to it. Plain HTTP is then reachable on the listen address: restrict it to the proxy (bind to loopback, or firewall it). The server logs a warning at start-up.
+
+A loopback bind is a loopback IP literal or the name `localhost` (for `localhost` the server refuses to start if the address it bound is not loopback). A loopback bind reached through a local tunnel or proxy still needs `--behind-tls-proxy` and `--public-origin`, or every client arrives from `127.0.0.1` and all share one sign-in rate-limit bucket. With `--behind-tls-proxy`, exactly one trusted proxy hop is assumed: the client address is the right-most `X-Forwarded-For` entry, so the proxy must append it.
+
+A loopback-bound server answers only requests whose `Host` is a loopback address or `localhost` with the listen port, or the public origin's host (a defence against DNS rebinding); any other `Host` is `403`.
+
+## Tiers and credentials
+
+| Credential | Tier | What it may do |
+|---|---|---|
+| none | anonymous | `GET /healthz`, the web app, `GET /v1/meta` (contract version and mode only), sign-in |
+| read token (one, shared) | read | every `GET` of the API, the event stream |
+| machine token, per machine | machine | the read tier, plus every write a machine makes, as that machine only |
+| shared machine token (`OPS_COCKPIT_MACHINE_TOKEN`) | machine | the same, but as any machine it names |
+| admin token | admin | the machine tier for any machine, plus the room owner actions except daemon starts |
+| signed-in browser | person | every `GET`; the room owner actions, including daemon starts (with the server's `Origin`) |
+
+`401` means a missing or invalid credential, `403` one of too low a tier, a machine token used for another machine, or a cookie write without the server's `Origin`. Every non-2xx answer is the contract's `ErrorBody` (`{"error", "hint"}`) and never echoes a credential.
+
+## Routes
+
+| Route | Tier | Lane |
+|---|---|---|
+| `GET /healthz` | none | liveness for process supervisors |
+| `GET /v1/meta` | optional | the contract handshake: anonymous callers get `contract_version` and `mode`; the read tier and a signed-in browser also get `server_version` and the capabilities |
+| `POST /v1/session`, `DELETE /v1/session` | none / person | sign-in and sign-out |
+| `GET /v1/fleet-events/stream` | read | server-sent wake events (a type and an id, never content); the client refetches through the routes below |
+| `POST /v1/fleet/nodes` | machine | a machine pushes its inventory and doctor summary (`fleet.nodes`) |
+| `GET /v1/fleet/nodes`, `GET /v1/fleet/nodes/{machine_id}` | read | the Fleet board |
+| `POST /v1/bus/messages` | machine | send bus messages (`bus`) |
+| `GET /v1/bus/messages` | read | list bus messages |
+| `POST /v1/bus/claim`, `/complete`, `/release`, `/read` | machine | move a bus message |
+| `POST /v1/memory` | machine | push a memory entry (`memory`) |
+| `GET /v1/memory/search`, `GET /v1/memory/{id}` | read | search and read memory (`memory.search.fts`) |
+| `POST /v1/rooms/seats/take`, `/seats/accept`, `/seats/invites`, `/read`, `/post`, `/pass`, `/brief`, `/busy`, `/pin`, `/react`, `/join`, `/leave`, `/request`, `/wait` | machine | a seat (an agent session) in rooms (`rooms`) |
+| `POST /v1/rooms/relay/claim`, `/relay/done`, `/relay/started` | machine | a machine's daemon: claim and report the turns and starts of its seats |
+| `GET /v1/rooms`, `/listed`, `/requests`, `/{id}`, `/{id}/messages` | read | read rooms, requests and transcripts (never moves a seat's read cursor) |
+| `POST /v1/rooms/request/confirm` | machine | always `403`: a seat cannot approve its own request |
+| `POST /v1/rooms/owner/{action}` | admin or person | the owner's actions (`rooms.owner`, `rooms.invites`) |
+| `/` and other paths | none | the web app, when the binary was built with it; otherwise a page that says this build has no web UI |
+
+`/v1/meta` advertises only what is served. An API path that does not exist is `404` and is never answered by the web app.
+
+Every request body is capped at 1 MiB (`cockpitapi.MaxRequestBytes`); a route may apply a smaller cap. A write waits at most 1.5 s for the database and then answers `503` with `Retry-After`. Every API answer carries `Cache-Control: no-store`.
+
+Event streams and the rooms' held waits share one bound: at most 512 open at once, and 16 for one per-machine token or one signed-in person. 64 of the 512 are kept for per-machine tokens and signed-in people; the holders of the shared tokens (read, shared machine, admin) share the other 448. Over the total the answer is `503`, over a caller's share `429`, both with `Retry-After: 5`.
+
+## Sign-in and sessions
+
+The web app posts `{"login_secret":"..."}` to `POST /v1/session` and receives an `HttpOnly; Secure; SameSite=Strict` session cookie. On an `https` origin the cookie is named `__Host-ops-cockpit-session`; on an `http` loopback origin it is `ops-cockpit-session-<port>`, so two servers on one machine keep separate sessions. The cookie is always `Secure`: Chrome and Firefox keep it on plain `http://127.0.0.1` and `http://localhost`, Safari does not, so with Safari a loopback server needs TLS.
+
+- A session ends after 30 minutes without a request (`--session-idle-timeout`, at least 1 minute) and 12 hours after sign-in (`--session-max-lifetime`, at most 30 days, not shorter than the idle timeout). An open event stream counts as use. A new sign-in replaces the previous session.
+- Changing or removing the login secret and restarting signs everyone out: the server keeps a keyed fingerprint of the secret, never the secret, and ends the sessions made under another. A changed session key ends every session and changes every open invite's code.
+- A signed-in browser reads every `GET` route and may use the room owner actions. A state-changing request made with the cookie must carry exactly the public origin as `Origin`.
+- `--public-origin` is the `scheme://host[:port]` browsers use. It defaults to the listen address on a loopback bind and is required for a non-loopback bind and with `--behind-tls-proxy`. It must be `https`, except for a loopback address or `localhost`.
+- Sign-in is rate-limited per client address: 5 a minute (IPv6 by /64). There is no global limit, so guesses from many addresses cannot lock the operator out; the login secret is too long to guess. If the database is busy, sign-in and sign-out answer `503` with `Retry-After` after at most 1.5 s.
+
+## Machine tokens
+
+Each machine gets its own machine-tier token, bound to its `machine_id`. The server stores only a keyed hash. Manage them with the server binary on the server host, as the same OS user as the server, with the same data directory (and the same `OPS_COCKPIT_TOKEN_PEPPER` if you supply one):
+
+```sh
+ops-cockpit token issue --machine-id <id> --data-dir <dir>   # prints the token once, on stdout
+ops-cockpit token list --data-dir <dir>                      # ids, machines, times; never a token
+ops-cockpit token revoke <token-id> --data-dir <dir>
+ops-cockpit token revoke --all --data-dir <dir>              # revoke every token (the lost-pepper recovery)
+```
+
+- The commands may run while the server runs. An issued or revoked token is in effect for the server's next request, and an event stream opened with a revoked token ends within one ping interval (25 s) plus the time the credential check takes (it can wait up to the database's 10 s busy timeout).
+- `token issue` creates the database when the data directory has none. `token list`, `token revoke`, `nodes forget` and `backup` open an existing database only, and fail with a message that names `--data-dir` (creating nothing) when there is none, so a mistyped directory is an error and not an empty database.
+- On the machine, store each token under that machine's own secret reference (the kit's `OPSKIT_COCKPIT_INGEST_TOKEN`). "Last used" times are written about every 30 seconds.
+- **A lost pepper.** A database without its pepper cannot verify any machine token. The server never generates a new pepper over a database that records one: `serve` and `token issue` then refuse and name the recovery, `ops-cockpit token revoke --all`, which revokes every machine token so that a new pepper can be adopted. Then issue new tokens. `token list` and `token revoke` need no pepper.
+
+## Fleet board (node inventory)
+
+A machine's daemon pushes its inventory and doctor summary with its machine token (`POST /v1/fleet/nodes`, `204` when accepted); the board and `opskit fleet nodes` read them. A machine-bound token writes only its own machine; the shared machine token and the admin token must name the machine in `inventory.machine_id`. The last push of a machine wins.
+
+- **What is stored** is only what the contract's types carry, and every string in them has a closed shape: a version, `none` or a lower-case hex commit, a lower-case id, the contract's status and mechanism values, an RFC 3339 time, a release URL on `github.com` or `api.github.com` with token path segments. A repository or overlay name may be any text without a path separator, a control character or a format character other than U+200C and U+200D, and not `.` or `..`. A push with any other value is refused whole with `400` naming the field, so no local path or free text can be stored. The table is in `internal/nodes/validate.go`.
+- **Sizes.** A push body is at most 96 KiB (`cockpitapi.NodePushMaxBodyBytes`) and the server stores at most 32 machines, so a list answer stays under the 4 MiB the kit's client reads. A push over the cap, or one whose served node would exceed it by more than the server's own fields, is `413`; a push for a 33rd machine is `409`.
+- **Times.** `last_seen` is the later of the machine's latest use of its per-machine tokens and its latest push; `inventory_received_at` is the server time of the latest push. A daemon pushes when it starts, when its profile or repository list changes, and at least hourly, so an inventory up to about an hour old is normal. The server never decides "stale" or "healthy"; the board does, from these times.
+- A machine that has never pushed is listed only while it holds an unrevoked token it has used.
+- **Forgetting a machine.** There is no route to delete one. On the server host: `ops-cockpit nodes forget <machine_id> --data-dir <dir>`. It removes the stored inventory only; a machine that still holds an active token reappears on its next push, so revoke its token first.
+
+## Message bus
+
+Agents on different machines send each other addressed messages. `internal/bus`'s package comment is the reference for the state machine, the all-or-nothing batch rule and the idempotency rule the kit's outbox relies on.
+
+- **Send** (`POST /v1/bus/messages`, machine tier): a JSON array of at most 50 messages, each body at most 64 KiB; the whole request is at most 1 MiB, so a client splits a large batch by size as well as by count. The sending machine's token must be bound to the `machine_id` its messages carry.
+- **States:** `unread`, `in_progress`, `done`, `failed`. `claim`, `complete`, `release` and `read` move a message (machine tier). Any machine may claim an unread message, and complete one that nobody has claimed. A claim belongs to the machine whose per-machine token made it: while the claim is live only that machine may complete or release it, and after it has finished the message only that machine may release it (to replay it). Anyone may release a claim whose lease has passed.
+- **Who sent it.** The stamped `machine_id` is the only sender field the server checks. `from_agent` and `from_project` are the sender's own words.
+- **List** (`GET /v1/bus/messages`, read tier): newest arrival first, paged with the opaque `next_cursor` / `cursor`.
+- With no `cockpit.machine_id` configured, or one the server would refuse, the kit sends nothing: the message waits in its local outbox.
+- **Retention:** none. Messages are never deleted.
+
+## Fleet memory
+
+Machines push curated memory entries; any machine, or a signed-in browser, searches them and reads one. `internal/memory`'s package comment is the reference.
+
+- **Push** (`POST /v1/memory`, machine tier): a one-element array, as the kit sends it; no reply body. The first machine to push an id owns it. An identical push is a no-op, any other push from the owner replaces the entry, and a differing push from another machine is `409`. A machine-bound token writes only as its own machine.
+- **Search** (`GET /v1/memory/search?q=&limit=&repo=`, read tier): the query is plain text, never search syntax; every word must match, and the uppercase words `AND`, `OR`, `NOT`, `NEAR` are dropped. An entry whose summary holds every word ranks ahead of the rest; within each group BM25 (summary weighted over body) times `(0.8 + 0.2 x recency)` orders the best 1,000 matches, so relevance decides and an old exact match is not buried. `limit` defaults to 10 and is at most 100; `repo` is an exact match of at most 256 bytes. At most four searches run at once and one caller holds at most two; a search waits up to 250 ms for a slot, then answers `503` with `Retry-After`, and is cut off after 2 s. The index is SQLite FTS5 (`unicode61`): words are whole tokens, so there is no substring or prefix matching, and unsegmented scripts (for example Japanese) match only as whole runs.
+- **Read** (`GET /v1/memory/{id}`): the exact id.
+- **Bounds**, counted on decoded text: body 128 KiB, narrative 16 KiB, summary 4 KiB, 32 tags of 128 B (the contract's `limits.go`); over a bound is `413`. A search hit whose narrative or body was shortened carries `"truncated": true`; the whole entry is at `GET /v1/memory/{id}`. The machine label shown is the one from the machine's latest inventory push; a label a pusher sends is stored and not served.
+- **Retention:** none. Entries are never deleted, so the database, its full-text index (about as large as the entries) and its backups grow with every distinct entry and every edited re-push. Measured on a Windows workstation: 10,000 entries about 19 MiB; 100,000 entries about 182 MiB, with a search p50 of 53 ms and p95 of 157 ms.
+
+## Rooms
+
+[rooms-design.md](rooms-design.md) is the design and `internal/rooms`'s package comment the reference: seats, turns, the turn budget, owner actions, requests, invites and the room lead. Every holder of the read token can read every room: all machines of a fleet belong to one operator, and an unlisted room is only hidden from join requests.
+
+## Request log
+
+The server writes one JSON line per request to standard error: method, path without its query string, status, size, duration, the kind of credential and the client address; never a header or a body. A relay claim (`POST /v1/rooms/relay/claim`, which every daemon sends every few seconds) that changed nothing is logged at debug level, which the server does not write: one that found nothing to do, or that only refreshed the machine's last claim time. A machine's first claim, a claim with a new `relay_started_at` (a daemon restart, or two daemons with one machine id), new start settings, a claim that hands out, fails or ends a turn or a start, and every error are logged at info.
+
+## Web UI
+
+The web app (React, TypeScript, Vite) lives in `web/` and is embedded in the binary with `go:embed`. Views: sign-in, the Fleet board (machines, one machine, repositories), Memory search, a read-only Bus inbox, and Rooms with the owner's controls. Each view shows the equivalent `opskit` command, quoted so that bash and PowerShell run exactly what it shows; in `cmd.exe` it runs nothing else, but a quoted value with spaces is split. Text written by agents and machines is shown as inert text only: never parsed as markup, with control and bidirectional characters removed, and links offered for `http(s)` only with their host shown.
+
+The content-security policy is strict and same-origin (`script-src 'self'`, `style-src 'self'`, no inline style or script, `connect-src 'self'`, no framing). Built assets under `/assets/` are content-hashed and cached for a year; `index.html` is revalidated on every load. An unknown path is answered with the app (client routes), except one that looks like a static file, which is `404`.
+
+How the build fits together:
+
+| Rule | How it is met |
+|---|---|
+| `go build ./...` and `go test ./...` work on a fresh clone with no Node.js | The UI is built into `internal/web/dist/`, embedded with `//go:embed all:dist`. A fresh clone has only the tracked placeholder `internal/web/dist/.gitkeep`, so the embed pattern is valid and Go never calls Node. |
+| Built assets are never committed | `.gitignore` ignores everything in `internal/web/dist/` except `.gitkeep`; the Vite build re-creates `.gitkeep` after it empties the directory. |
+| A binary built without the UI says so | `internal/web` serves `internal/web/fallback/index.html` ("This build does not include the web UI", with the command to build it) whenever `dist/` has no `index.html`. It never serves a half-built app. |
+| A release always has its UI | The release build runs the UI build first and then the tests with `COCKPIT_REQUIRE_WEB_UI=1`, which fail when no UI is embedded. |
+| Dependencies are few and locked | Four runtime dependencies (`web/DEPENDENCIES.md`), locked in `web/package-lock.json` and installed with `npm ci --ignore-scripts` (no dependency may run an install script). The Node version is in `.node-version`. |
+| Wire types are not hand-copied | `internal/tsgen` generates `web/src/generated/cockpitapi.ts` from the pinned contract (`make types`); a Go test fails when the committed file differs. |
+| The notices cover the bundle | The UI build writes `web/bundled-packages.json`, the npm packages whose code is in the bundle; `THIRD_PARTY_NOTICES` is generated from it and from the Go modules the binary links, and a Go test fails when it is out of date. |
+
+## Conformance suite
+
+The wire contract is checked by the conformance suite in ops-kit (`internal/cockpit/conformance*_test.go`): it drives the kit's real client against a server on loopback. This repository's CI runs it at the ops-kit version `go.mod` pins, against a freshly built server, and the same script runs it locally:
+
+```sh
+sh scripts/conformance.sh                                              # builds the server, starts it on 127.0.0.1:18740 with a fresh data directory, runs the suite
+COCKPIT_CONFORMANCE_KIT_DIR=/path/to/ops-kit sh scripts/conformance.sh # against a kit checkout instead of the pin
+```
+
+The script fails, and does not skip, when the pinned kit has no suite, when the suite did not run, or when it ran fewer cases than the floor set at the top of the script. It never prints a token.
+
+## Known gaps
+
+- No retention for bus messages and memory entries, and no write quota per machine.
+- TLS certificate reload without a restart.
+- `If-None-Match` with a list of ETags (only a single exact ETag revalidates).
+- The web app has no views yet for the armoury, the architecture and approvals.

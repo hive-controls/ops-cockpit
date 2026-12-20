@@ -1,0 +1,77 @@
+// X-11: every network action has a parity.json row, and fetch lives in one place.
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import parity from "../parity.json";
+
+function sources(dir: string): string[] {
+  return readdirSync(dir).flatMap((n) => {
+    const p = join(dir, n);
+    if (statSync(p).isDirectory()) return sources(p);
+    return /\.(ts|tsx)$/.test(n) && !/\.test\./.test(n) ? [p] : [];
+  });
+}
+const src = sources(join(__dirname, ".."));
+const text = (p: string) => readFileSync(p, "utf8");
+const norm = (p: string) => p.replaceAll("\\", "/");
+
+describe("parity.json (UI spec 1.2, X-11)", () => {
+  it("rows are well formed", () => {
+    const ids = new Set<string>();
+    for (const r of parity.actions) {
+      expect(r.action_id).toMatch(/^[a-z._]+$/);
+      expect(["GET", "POST", "PUT", "DELETE"]).toContain(r.method);
+      expect(r.route).toMatch(/^\/v1\//);
+      expect(["existing", "planned"]).toContain(r.status);
+      expect(typeof r.step).toBe("number");
+      expect(ids.has(r.action_id)).toBe(false);
+      ids.add(r.action_id);
+      // Only authentication and boot/transport plumbing may lack a CLI verb.
+      if (!("exempt" in r)) expect(r.cli_verb).toBeTruthy();
+    }
+  });
+
+  it("every action id used at a call site has a row, and every row is used", () => {
+    const used = new Set<string>();
+    for (const f of src) {
+      if (norm(f).endsWith("/api/http.ts")) continue;
+      for (const m of text(f).matchAll(/\b(?:request|describe)(?:<[^>(]*>)?\(\s*"([a-z._]+)"/g)) used.add(m[1]!);
+      for (const m of text(f).matchAll(/\bnew EventSource|createEventSource\(/g)) if (m) used.add("stream.open");
+    }
+    const rows = new Set(parity.actions.map((r) => r.action_id));
+    for (const id of used) expect(rows.has(id), `call site uses ${id} but parity.json has no row`).toBe(true);
+    for (const id of rows) expect(used.has(id), `parity.json row ${id} is never used`).toBe(true);
+  });
+
+  it("fetch is called in exactly one module", () => {
+    const callers = src.filter((f) => /(^|[^.\w])fetch\(/.test(text(f)) && !norm(f).endsWith("/api/http.ts"));
+    expect(callers.map(norm)).toEqual([]);
+  });
+
+  it("EventSource is created in one place and nowhere else", () => {
+    const callers = src.filter((f) => /new EventSource\(/.test(text(f)));
+    expect(callers.map((f) => norm(f).split("/src/")[1])).toEqual(["live/LiveProvider.tsx"]);
+  });
+
+  it("every route in parity.json is one the generated contract knows (or a path below it)", () => {
+    const gen = text(join(__dirname, "..", "generated", "cockpitapi.ts"));
+    for (const r of parity.actions) {
+      // "/v1/rooms/{id}/messages" is RouteRooms + a path parameter + RoomsMessagesSuffix; "/v1/rooms/owner/pause" is
+      // RouteRoomsOwner + an owner action the contract names (RoomOwner*).
+      const owner = /^(\/v1\/rooms\/owner)\/([a-z_]+)$/.exec(r.route);
+      if (owner) {
+        expect(gen.includes(`"${owner[1]}"`), `${owner[1]} is not a route constant of the contract`).toBe(true);
+        expect(gen.includes(`= "${owner[2]}";`), `${owner[2]} is not an owner action of the contract`).toBe(true);
+        continue;
+      }
+      const room = /^(\/v1\/rooms)\/\{[a-z_]+\}(\/messages)?$/.exec(r.route);
+      if (room) {
+        expect(gen.includes(`"${room[1]}"`), `${room[1]} is not a route constant of the contract`).toBe(true);
+        if (room[2]) expect(gen.includes(`RoomsMessagesSuffix = "${room[2]}"`), `${room[2]} is not RoomsMessagesSuffix`).toBe(true);
+        continue;
+      }
+      const base = r.route.replace(/\/\{[a-z_]+\}$/, "");
+      expect(gen.includes(`"${base}"`), `${base} is not a route constant of the contract`).toBe(true);
+    }
+  });
+});

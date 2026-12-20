@@ -1,0 +1,237 @@
+[
+ {
+  "text": "hello @alice please look",
+  "want": [
+   "alice"
+  ]
+ },
+ {
+  "text": "@alice and @bob-2, then @owner.",
+  "want": [
+   "alice",
+   "bob-2",
+   "owner"
+  ]
+ },
+ {
+  "text": "@Alice @alice again",
+  "want": [
+   "alice"
+  ]
+ },
+ {
+  "text": "mail a@b.example or path x/@y",
+  "want": []
+ },
+ {
+  "text": "@a is too short",
+  "want": []
+ },
+ {
+  "text": "(@alice)",
+  "want": [
+   "alice"
+  ]
+ },
+ {
+  "text": "@alice-",
+  "want": [
+   "alice"
+  ]
+ },
+ {
+  "text": "line\n@bob",
+  "want": [
+   "bob"
+  ]
+ },
+ {
+  "text": "@@alice",
+  "want": []
+ },
+ {
+  "text": "use `@alice` here",
+  "want": []
+ },
+ {
+  "text": "```\n@alice\n```\nand @bob",
+  "want": [
+   "bob"
+  ]
+ },
+ {
+  "text": "@bob_x is not bob",
+  "want": []
+ },
+ {
+  "text": "@types/node is a package",
+  "want": []
+ },
+ {
+  "text": "a@bob.example mails nobody",
+  "want": []
+ },
+ {
+  "text": "@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa is no handle",
+  "want": []
+ },
+ {
+  "text": "@alice/dev nobody",
+  "want": []
+ },
+ {
+  "text": "@alice. @bob, @carol: @dave!",
+  "want": [
+   "alice",
+   "bob",
+   "carol",
+   "dave"
+  ]
+ },
+ {
+  "text": "",
+  "want": []
+ },
+ {
+  "text": "(@Alpha)",
+  "want": [
+   "alpha"
+  ]
+ },
+ {
+  "text": "@a",
+  "want": []
+ },
+ {
+  "text": "@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "want": []
+ },
+ {
+  "text": "@alpha- and",
+  "want": [
+   "alpha"
+  ]
+ },
+ {
+  "text": "@alpha--x",
+  "want": [
+   "alpha--x"
+  ]
+ },
+ {
+  "text": "@alpha.",
+  "want": [
+   "alpha"
+  ]
+ },
+ {
+  "text": "@alpha/beta",
+  "want": []
+ },
+ {
+  "text": "@alpha:",
+  "want": [
+   "alpha"
+  ]
+ },
+ {
+  "text": "@owner hi",
+  "want": [
+   "owner"
+  ]
+ },
+ {
+  "text": "`@alpha` is the handle",
+  "want": []
+ },
+ {
+  "text": "```\n@alpha\n```",
+  "want": []
+ },
+ {
+  "text": "ask @alpha please",
+  "want": [
+   "alpha"
+  ]
+ },
+ {
+  "text": "mail a@alpha.example",
+  "want": []
+ },
+ {
+  "text": "npm i @types/node",
+  "want": []
+ },
+ {
+  "text": "see @bob_x",
+  "want": []
+ },
+ {
+  "text": "x/@alpha",
+  "want": []
+ },
+ {
+  "text": "é@alpha",
+  "want": [
+   "alpha"
+  ]
+ },
+ {
+  "text": "@alpha\n```\n@beta\n```",
+  "want": [
+   "alpha"
+  ]
+ },
+ {
+  "text": "`@alpha",
+  "want": [
+   "alpha"
+  ]
+ },
+ {
+  "text": "``@alpha``",
+  "want": [
+   "alpha"
+  ]
+ },
+ {
+  "text": "@alpha`x`",
+  "want": [
+   "alpha"
+  ]
+ },
+ {
+  "text": "@-ab",
+  "want": [
+   "-ab"
+  ]
+ },
+ {
+  "text": "@alpha--",
+  "want": [
+   "alpha"
+  ]
+ },
+ {
+  "text": "see @alpha_x",
+  "want": []
+ },
+ {
+  "text": "end @alpha",
+  "want": [
+   "alpha"
+  ]
+ },
+ {
+  "text": "@ALPHA-BETA",
+  "want": [
+   "alpha-beta"
+  ]
+ },
+ {
+  "text": "@alphaé",
+  "want": [
+   "alpha"
+  ]
+ }
+]

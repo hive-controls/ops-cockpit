@@ -1,0 +1,73 @@
+version: 2
+
+project_name: ops-cockpit
+
+# The web UI is built into internal/web/dist and embedded before the Go build.
+# The tests then run with COCKPIT_REQUIRE_WEB_UI=1 (set below), which fails when
+# the binary would embed no UI, and `git diff --exit-code` fails when the UI
+# build changed a tracked file (web/bundled-packages.json: THIRD_PARTY_NOTICES
+# is then stale). Needs Node.js (the version in .node-version) on the PATH.
+env:
+  - COCKPIT_REQUIRE_WEB_UI=1
+
+before:
+  hooks:
+    - go mod verify
+    - node web/scripts/check-node.mjs
+    - npm --prefix web ci --ignore-scripts
+    - npm --prefix web run build
+    - git diff --exit-code
+    - go test -count=1 ./...
+
+builds:
+  - id: ops-cockpit
+    main: ./cmd/ops-cockpit
+    binary: ops-cockpit
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+      - linux
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    ignore:
+      - goos: windows
+        goarch: arm64
+    ldflags:
+      - -s -w
+      - -X main.version={{.Version}}
+      - -X main.commit={{.ShortCommit}}
+      - -X main.date={{.Date}}
+
+archives:
+  - id: default
+    formats:
+      - tar.gz
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - README.md
+      - THIRD_PARTY_NOTICES
+
+snapshot:
+  version_template: "{{ .Version }}-SNAPSHOT-{{ .ShortCommit }}"
+
+checksum:
+  name_template: "checksums.txt"
+
+release:
+  prerelease: auto
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^chore:"
