@@ -343,8 +343,8 @@ const hasTurn = (s: SeatInfo): boolean => s.state === SeatStateWorking || s.stat
  * What sending the message will do, said before it is sent (D-f, CR-4): which seats take a turn and with which
  * model, which mentions start nothing and why, and what the owner's message does to the seat-turn budget (it resets
  * the count, rooms design 4.1). No mention at all: "No seat will take a turn." With `@all` (rooms.all) the count of
- * seats it wakes comes first, then the members it cannot wake; in a discussion (rooms.discussion) it says how many
- * other seats get a turn as well.
+ * seats it wakes comes first, then the members it cannot wake; in a discussion (rooms.discussion) it says only how many
+ * seats get a turn (two lines at most on a phone: the discussion's dialog says the rest, the budget line included).
  */
 export function effectLine(i: EffectInput): EffectView {
   const byHandle = new Map(i.members.map((m) => [m.handle.toLowerCase(), m]));
@@ -391,13 +391,12 @@ export function effectLine(i: EffectInput): EffectView {
     const others = i.members.filter((s) => reachable(s) && !hasTurn(s) && !named.has(s.handle.toLowerCase()));
     const one = others.length === 1;
     const who = starts.length > 0 ? `${one ? "1 other seat" : `${others.length} other seats`} also ${one ? "gets" : "get"}` : `${seatsWord(others.length)} ${one ? "gets" : "get"}`;
-    parts.push(others.length === 0 ? `Discussion on: no${starts.length > 0 ? " other" : ""} seat gets a new turn.` : `Discussion on: ${who} a turn and ${one ? "replies only if it adds" : "reply only if they add"} something new.`);
+    parts.push(others.length === 0 ? `Discussion on: no${starts.length > 0 ? " other" : ""} seat gets a new turn.` : `Discussion on: ${who} a turn.`);
     starts.push(...others);
   } else if (starts.length === 0) parts.push("No seat will take a turn.");
   else parts.push(`${joinWords(starts.map(seatWords))} ${starts.length === 1 ? "takes" : "take"} a turn.`);
   if (notes.length > 0) parts.push(`${notes.join("; ")}.`.replace(/^./, (c) => c.toUpperCase()));
-  if (i.discussion && !i.paused) parts.push(`Sending counts as you being here for ${RoomDiscussionAwayMinutes} more minutes.`);
-  if (i.budget !== undefined && i.used !== undefined) {
+  if (i.budget !== undefined && i.used !== undefined && !(i.discussion && !i.paused)) {
     parts.push(`Seat turns: ${Math.max(0, i.budget - i.used)} of ${i.budget} left now; sending sets them back to ${i.budget}.`);
   }
   return { text: parts.join(" "), starts: i.paused ? [] : starts.map((s) => s.handle) };
@@ -476,7 +475,7 @@ export function discussionEndWords(reason: string): string {
  * A room's latest discussion as of `now` (server time), or undefined when it never had one (or the server's times
  * cannot be read). The server derives an end by time or absence when it is read, before any write stores it; so does
  * this, by the same rule (rooms_discussion.go): the end is the earlier of `until` and `away_at`, and at the same
- * instant it is the time. So a banner says "ended" when the time comes, without a reload and without a request.
+ * instant it is the time. So the page says "ended" when the time comes, without a reload and without a request.
  */
 export function discussionView(d: RoomDiscussion | undefined, now: number): DiscussionView | undefined {
   if (!d) return undefined;
@@ -499,13 +498,41 @@ export const discussionOn = (d: RoomDiscussion | undefined, now: number): boolea
 /** "14:20" in the reader's own time zone and clock style. */
 export const clockWords = (ms: number): string => new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(ms);
 
-/** The banner's sentences while a discussion is on, times in the reader's local time. */
+/** The discussion dialog's sentences while one is on, times in the reader's local time. */
 export function discussionOnWords(v: Extract<DiscussionView, { on: true }>, clock: (ms: number) => string = clockWords): { head: string; detail: string } {
   const away = v.awayAt !== undefined && v.awayAt < v.until ? ` It ends at ${clock(v.awayAt)} unless you write here.` : "";
   return {
     head: `Discussion on until ${clock(v.until)}.${away} ${v.turnsUsed} of ${RoomMaxDiscussionTurns} turns used.`,
-    detail: "Every message reaches every seat, and a seat replies only when it adds something new. Its turns use no seat turns.",
+    detail: `Every message reaches every seat, and a seat replies only when it adds something new. Its turns use no seat turns. Each message you send here counts as you being here for ${RoomDiscussionAwayMinutes} more minutes.`,
   };
+}
+
+const END_SHORT: Record<string, string> = {
+  [DiscussionEndedTime]: "time up",
+  [DiscussionEndedAway]: "you were away",
+  [DiscussionEndedTurns]: `${RoomMaxDiscussionTurns} turns`,
+  [DiscussionEndedOff]: "turned off",
+  [DiscussionEndedPaused]: "room paused",
+  [DiscussionEndedClosed]: "room closed",
+};
+
+/**
+ * The discussion's one compact control, short enough for a phone's Send row: "Discussion until 11:00 PM · 3/60 turns",
+ * or "Discussion ended: you were away". A phone shows it without its lead word ("Until 11:00 PM · 3/60 turns": the line
+ * above says "Discussion on"), which stays in its accessible name; `wide` is what a wide screen adds: the time it ends
+ * unless you write.
+ */
+export function discussionLabel(v: DiscussionView, clock: (ms: number) => string = clockWords): { lead: string; rest: string; wide: string } {
+  if (!v.on) return { lead: "Discussion", rest: END_SHORT[v.reason] ? `ended: ${END_SHORT[v.reason]}` : "ended", wide: "" };
+  const away = v.awayAt !== undefined && v.awayAt < v.until ? ` · ends ${clock(v.awayAt)} unless you write` : "";
+  return { lead: "Discussion", rest: `until ${clock(v.until)} · ${v.turnsUsed}/${RoomMaxDiscussionTurns} turns`, wide: away };
+}
+
+/** The next instant at which a running discussion ends by itself (its time or the owner's absence), after `now`. */
+export function discussionNextEnd(d: RoomDiscussion | undefined, now: number): number | undefined {
+  const v = discussionView(d, now);
+  if (!v?.on) return undefined;
+  return v.awayAt === undefined ? v.until : Math.min(v.until, v.awayAt);
 }
 
 // ---- terminal commands ----------------------------------------------------------

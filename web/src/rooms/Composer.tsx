@@ -3,7 +3,7 @@
 // in memory while the page lives. A draft is never written to storage, and a
 // live refetch never touches it. A send is retried with the same idempotency id
 // until the text changes, so a repeat after a lost answer cannot post twice.
-import { useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type Ref } from "react";
+import { useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import { ownerActions } from "../api/rooms";
 import { Glyph } from "../components/Icon";
 import { useAnnounce } from "../components/LiveRegion";
@@ -39,6 +39,7 @@ export function Composer({
   all = false,
   alias = false,
   discussion = false,
+  aside,
   ref,
   onSent,
 }: {
@@ -51,6 +52,8 @@ export function Composer({
   all?: boolean;
   alias?: boolean;
   discussion?: boolean;
+  /** Shown at the end of the Send row (the discussion's control), where a phone keeps it in view. */
+  aside?: ReactNode;
   ref?: Ref<ComposerHandle>;
   onSent: () => void;
 }) {
@@ -255,6 +258,7 @@ export function Composer({
         </button>
         <span className="muted">Ctrl or Cmd + Enter sends.</span>
         <CopyAsCommand compact command={ownerCommand.send(roomId, text.trim() || undefined)} />
+        {aside ? <span className="composer__aside">{aside}</span> : null}
       </div>
     </form>
   );

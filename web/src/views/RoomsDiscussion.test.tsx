@@ -43,7 +43,15 @@ const bodyOf = (c: { body: string | undefined }) => JSON.parse(c.body ?? "{}") a
 const composer = () => screen.getByRole("combobox", { name: "Message to the room" });
 const effect = () => screen.getByTestId("composer-effect");
 const seatRow = (h: string) => document.querySelector(`[data-seat="${h}"]`) as HTMLElement;
-const bar = () => screen.queryByRole("region", { name: "Discussion" });
+/** The discussion's compact control next to Send. */
+const status = () => screen.queryByTestId("discussion-state");
+/** "Start a discussion…" in the room's actions row. */
+const startButton = (scope: HTMLElement = document.querySelector(".room__controls") as HTMLElement) => within(scope).queryByRole("button", { name: "Start a discussion…" });
+/** Opens the control's dialog: the full text and the controls. */
+async function details(u: { click: (e: Element) => Promise<void> }) {
+  await u.click(status()!);
+  return screen.getByRole("dialog", { name: /^Discussion (on|ended)$/ });
+}
 
 // ---- most of the screen: the fixture clock, real timers ---------------------------------------------------------------
 
@@ -61,13 +69,14 @@ describe("with the fixture clock", () => {
   };
 
   describe("without the 1.8 capabilities the screen is as before", () => {
-    it("no discussion bar, no shown-name control, the alias as a plain fact, and @all is a name like any other", async () => {
+    it("no discussion control, no shown-name control, the alias as a plain fact, and @all is a name like any other", async () => {
       const fake = world();
       fake.seats.get("alpha")!.alias = "loader";
       fake.rooms.get(REL)!.discussion = { until: NOW + minutes(30), away: NOW + minutes(15), turns: 3 };
       roomsNet(fake, ROOMS_INVITES_META);
       await openRoom(`${REL}`, "?seats=1");
-      expect(bar()).toBeNull();
+      expect(status()).toBeNull();
+      expect(startButton()).toBeNull();
       expect(screen.queryByTestId("room-discussion")).toBeNull();
       expect(seatRow("alpha")).toHaveTextContent("· alias loader");
       expect(seatRow("alpha").querySelector(".seat__shown")).toBeNull();
@@ -167,12 +176,13 @@ describe("with the fixture clock", () => {
   });
 
   describe("discussions (rooms.discussion)", () => {
-    it("the owner starts one with a confirmation, sees the banner, changes its end and ends it", async () => {
+    it("the owner starts one with a confirmation, sees its compact control, changes its end and ends it", async () => {
       const fake = world();
       const net = roomsNet(fake, ROOMS_18_META);
       await openRoom();
       const u = user();
-      await u.click(within(bar()!).getByRole("button", { name: "Start a discussion…" }));
+      expect(status()).toBeNull(); // never had one: no control next to Send, only the start in the actions row
+      await u.click(startButton()!);
       const dlg = screen.getByRole("dialog", { name: "Start a discussion?" });
       expect(dlg).toHaveTextContent("It is limited so that seats never talk for long without you: it also ends at 60 turns, or after 15 minutes without a message from you here.");
       const length = within(dlg).getByRole("combobox", { name: "How long, from now" });
@@ -183,52 +193,79 @@ describe("with the fixture clock", () => {
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
       expect(bodyOf(ownerCalls(net, "discuss")[0]!)).toEqual({ room: REL, minutes: 60 });
       const state = await screen.findByTestId("discussion-state");
-      expect(state).toHaveTextContent(`Discussion on until ${clockWords(NOW + minutes(60))}. It ends at ${clockWords(NOW + minutes(15))} unless you write here. 0 of 60 turns used.`);
-      expect(bar()).toHaveTextContent("Every message reaches every seat, and a seat replies only when it adds something new.");
-      // The room list marks the room, and the composer says what a message does now.
+      expect(state).toHaveTextContent(`Discussion until ${clockWords(NOW + minutes(60))} · 0/60 turns · ends ${clockWords(NOW + minutes(15))} unless you write`);
+      expect(startButton()).toBeNull(); // one is on: the actions row offers no second start
+      // The room list marks the room, and the composer says the one thing that matters: how many seats get a turn.
       expect(screen.getAllByTestId("room-discussion").map((e) => e.closest("a")?.getAttribute("data-room-id"))).toEqual([REL]);
       fireEvent.change(composer(), { target: { value: "What do you think?" } });
-      expect(effect()).toHaveTextContent("Discussion on: 3 seats get a turn and reply only if they add something new. Sending counts as you being here for 15 more minutes.");
+      expect(effect().textContent?.trim()).toBe("What sending does: Discussion on: 3 seats get a turn.");
       fireEvent.change(composer(), { target: { value: "@beta first, please" } });
-      expect(effect()).toHaveTextContent("@beta (model-y) takes a turn. Discussion on: 2 other seats also get a turn and reply only if they add something new.");
+      expect(effect().textContent?.trim()).toBe("What sending does: @beta (model-y) takes a turn. Discussion on: 2 other seats also get a turn.");
+      // The control opens the rest: the full text and the controls.
+      let d = await details(u);
+      expect(within(d).getByTestId("discussion-detail")).toHaveTextContent(`Discussion on until ${clockWords(NOW + minutes(60))}. It ends at ${clockWords(NOW + minutes(15))} unless you write here. 0 of 60 turns used.`);
+      expect(d).toHaveTextContent("Every message reaches every seat, and a seat replies only when it adds something new. Its turns use no seat turns. Each message you send here counts as you being here for 15 more minutes.");
       // Change the end: a dialog, one click.
-      await u.click(within(bar()!).getByRole("button", { name: "Change end…" }));
+      await u.click(within(d).getByRole("button", { name: "Change end…" }));
       const change = screen.getByRole("dialog", { name: "Change when the discussion ends?" });
       expect(change).toHaveTextContent("The 0 turns used so far still count.");
       await u.selectOptions(within(change).getByRole("combobox", { name: "How long, from now" }), "120");
       await u.click(within(change).getByRole("button", { name: "Set the end" }));
-      await waitFor(() => expect(screen.getByTestId("discussion-state")).toHaveTextContent(`Discussion on until ${clockWords(NOW + minutes(120))}.`));
+      await waitFor(() => expect(screen.getByTestId("discussion-state")).toHaveTextContent(`Discussion until ${clockWords(NOW + minutes(120))}`));
       expect(bodyOf(ownerCalls(net, "discuss")[1]!)).toEqual({ room: REL, minutes: 120 });
-      // End it now: the two-step button, then the reason in the owner's words.
-      await u.click(within(bar()!).getByRole("button", { name: "End discussion" }));
+      // End it now: the two-step button, then the reason in the owner's words, and a new start offered.
+      d = await details(u);
+      await u.click(within(d).getByRole("button", { name: "End discussion" }));
       expect(ownerCalls(net, "discuss")).toHaveLength(2); // the first press only arms it
-      await u.click(within(bar()!).getByRole("button", { name: "Confirm end" }));
-      await waitFor(() => expect(screen.getByTestId("discussion-state")).toHaveTextContent("Discussion ended: you turned it off."));
+      await u.click(within(d).getByRole("button", { name: "Confirm end" }));
+      await waitFor(() => expect(screen.getByTestId("discussion-state")).toHaveTextContent("Discussion ended: turned off"));
       expect(bodyOf(ownerCalls(net, "discuss")[2]!)).toEqual({ room: REL, minutes: 0 });
-      expect(within(bar()!).getByRole("button", { name: "Start a discussion…" })).toBeInTheDocument();
+      d = screen.getByRole("dialog", { name: "Discussion ended" }); // the open dialog now says how it ended
+      expect(within(d).getByTestId("discussion-detail")).toHaveTextContent("Discussion ended: you turned it off.");
+      expect(within(d).getByRole("button", { name: "Start a discussion…" })).toBeInTheDocument();
+      expect(startButton()).not.toBeNull();
       expect(screen.queryByTestId("room-discussion")).toBeNull();
     });
 
+    it("the control's dialog never sends the draft: its submit stays its own", async () => {
+      const fake = world();
+      fake.rooms.get(REL)!.discussion = { until: NOW + minutes(30), away: NOW + minutes(15), turns: 4 };
+      const net = roomsNet(fake, ROOMS_18_META);
+      await openRoom();
+      const u = user();
+      fireEvent.change(composer(), { target: { value: "a draft, not ready" } });
+      const d = await details(u);
+      await u.click(within(d).getByRole("button", { name: "Change end…" }));
+      await u.click(within(screen.getByRole("dialog", { name: "Change when the discussion ends?" })).getByRole("button", { name: "Set the end" }));
+      await waitFor(() => expect(ownerCalls(net, "discuss")).toHaveLength(1));
+      expect(ownerCalls(net, "send")).toHaveLength(0);
+      expect(composer()).toHaveValue("a draft, not ready");
+    });
+
     it.each([
-      ["time", "Discussion ended: its time was up."],
-      ["away", "Discussion ended: you were away for 15 minutes."],
-      ["turns", "Discussion ended: it reached 60 turns."],
-      ["off", "Discussion ended: you turned it off."],
-      ["paused", "Discussion ended: the room was paused."],
-      ["closed", "Discussion ended: the room was closed."],
-    ])("the end reason %s reads in the owner's words", async (reason, text) => {
+      ["time", "Discussion ended: time up", "Discussion ended: its time was up."],
+      ["away", "Discussion ended: you were away", "Discussion ended: you were away for 15 minutes."],
+      ["turns", "Discussion ended: 60 turns", "Discussion ended: it reached 60 turns."],
+      ["off", "Discussion ended: turned off", "Discussion ended: you turned it off."],
+      ["paused", "Discussion ended: room paused", "Discussion ended: the room was paused."],
+      ["closed", "Discussion ended: room closed", "Discussion ended: the room was closed."],
+    ])("the end reason %s reads in the owner's words", async (reason, label, text) => {
       const fake = world();
       fake.rooms.get(REL)!.discussion = { until: NOW - minutes(5), away: NOW - minutes(20), turns: 12, ended: reason };
       roomsNet(fake, ROOMS_18_META);
       await openRoom();
-      expect(screen.getByTestId("discussion-state")).toHaveTextContent(text);
-      expect(within(bar()!).getByRole("button", { name: "Start a discussion…" })).toBeInTheDocument();
+      expect(screen.getByTestId("discussion-state").textContent?.trim()).toBe(label);
+      const d = await details(user());
+      expect(within(d).getByTestId("discussion-detail")).toHaveTextContent(text);
+      expect(within(d).getByRole("button", { name: "Start a discussion…" })).toBeInTheDocument();
+      expect(startButton(document.querySelector(".room__controls") as HTMLElement)).not.toBeNull();
     });
 
     it("a paused room offers no start", async () => {
       roomsNet(world(), ROOMS_18_META);
       await openRoom(HOLD);
-      expect(bar()).toBeNull(); // paused, never had one: nothing to say and nothing to offer
+      expect(status()).toBeNull(); // paused, never had one: nothing to say and nothing to offer
+      expect(startButton()).toBeNull();
     });
 
     it("a closed room offers no start, and still says how its discussion ended", async () => {
@@ -236,8 +273,11 @@ describe("with the fixture clock", () => {
       fake.rooms.get(`${FIXTURE_MARKER}-old-sprint`)!.discussion = { until: NOW - minutes(50), away: NOW - minutes(60), turns: 2, ended: "closed" };
       roomsNet(fake, ROOMS_18_META);
       await openRoom(`${FIXTURE_MARKER}-old-sprint`);
-      expect(screen.getByTestId("discussion-state")).toHaveTextContent("Discussion ended: the room was closed.");
-      expect(within(bar()!).queryByRole("button")).toBeNull();
+      expect(screen.getByTestId("discussion-state")).toHaveTextContent("Discussion ended: room closed");
+      const d = await details(user());
+      expect(within(d).getByTestId("discussion-detail")).toHaveTextContent("Discussion ended: the room was closed.");
+      expect(within(d).getAllByRole("button").map((b) => b.textContent)).toEqual(["Close"]);
+      expect(startButton()).toBeNull();
     });
 
     it("a refusal is shown with the server's hint", async () => {
@@ -246,12 +286,12 @@ describe("with the fixture clock", () => {
       roomsNet(fake, ROOMS_18_META);
       await openRoom();
       const u = user();
-      await u.click(within(bar()!).getByRole("button", { name: "Start a discussion…" }));
+      await u.click(startButton()!);
       await u.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Start discussion" }));
       expect(await within(screen.getByRole("dialog")).findByRole("alert")).toHaveTextContent(
         "The server did not take this as you, signed in to this page, so nothing changed. a discussion starts in the browser sign in to the Cockpit and start or extend it there",
       );
-      expect(screen.queryByTestId("discussion-state")).toBeNull(); // nothing on screen changed
+      expect(status()).toBeNull(); // nothing on screen changed
     });
 
     it("a paused room's 409 to a start is shown with its hint", async () => {
@@ -259,19 +299,22 @@ describe("with the fixture clock", () => {
       roomsNet(fake, ROOMS_18_META);
       await openRoom();
       const u = user();
-      await u.click(within(bar()!).getByRole("button", { name: "Start a discussion…" }));
+      await u.click(startButton()!);
       fake.rooms.get(REL)!.status = "paused"; // paused elsewhere while the dialog was open
       await u.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Start discussion" }));
       expect(await within(screen.getByRole("dialog")).findByRole("alert")).toHaveTextContent("This room changed. Review and try again. the room is paused resume it first");
     });
 
-    it("a reader without room controls sees the banner and no control", async () => {
+    it("a reader without room controls sees the discussion and no control", async () => {
       const fake = world();
       fake.rooms.get(REL)!.discussion = { until: NOW + minutes(30), away: NOW + minutes(15), turns: 4 };
       roomsNet(fake, metaWith(["stream.typed", "rooms", "rooms.discussion", "rooms.alias"]));
       await openRoom();
-      expect(screen.getByTestId("discussion-state")).toHaveTextContent("4 of 60 turns used.");
-      expect(within(bar()!).queryByRole("button")).toBeNull();
+      expect(screen.getByTestId("discussion-state")).toHaveTextContent("4/60 turns");
+      const d = await details(user());
+      expect(within(d).getByTestId("discussion-detail")).toHaveTextContent("4 of 60 turns used.");
+      expect(within(d).getAllByRole("button").map((b) => b.textContent)).toEqual(["Close"]);
+      expect(startButton()).toBeNull();
     });
   });
 });
@@ -292,20 +335,24 @@ describe("while time passes (all timers fake)", () => {
   }
   const detailGets = (net: Net) => net.calls.filter((c) => c.method === "GET" && c.url.split("?")[0] === `/v1/rooms/${REL}`).length;
 
-  it("the banner shows the end when its time comes, from the clock alone: no reload, and every read still says it is on", async () => {
+  it("the control shows the end the moment it comes, from the clock alone: no reload, and every read still says it is on", async () => {
     const fake = world();
-    fake.rooms.get(REL)!.discussion = { until: NOW + minutes(10), away: NOW + minutes(5), turns: 7 };
+    // away_at falls 10 s after one of the shared clock's 30-second ticks: only a render at that very instant shows the end.
+    const away = NOW + minutes(5) + 10_000;
+    fake.rooms.get(REL)!.discussion = { until: NOW + minutes(10), away, turns: 7 };
     const net = roomsNet(fake, ROOMS_18_META);
     await openRoom();
-    expect(screen.getByTestId("discussion-state")).toHaveTextContent(`Discussion on until ${clockWords(NOW + minutes(10))}. It ends at ${clockWords(NOW + minutes(5))} unless you write here. 7 of 60 turns used.`);
+    expect(screen.getByTestId("discussion-state")).toHaveTextContent(`Discussion until ${clockWords(NOW + minutes(10))} · 7/60 turns · ends ${clockWords(away)} unless you write`);
     // From here on the server's answers are frozen as they were: whatever the page reads again still says "on", so an
     // end on screen can only come from the page's own clock (the server also derives it on read, but that is not used).
     const room = fake.rooms.get(REL)!;
     net.set(`GET /v1/rooms/${REL}`, { json: fake.detail(room) });
     net.set("GET /v1/rooms", { json: { rooms: [...fake.rooms.values()].filter((r) => r.status !== "closed").map((r) => fake.summary(r)) } });
     const reads = detailGets(net);
-    await settle(minutes(5) + 30_000); // past away_at, and one tick of the page's shared clock
-    expect(screen.getByTestId("discussion-state")).toHaveTextContent("Discussion ended: you were away for 15 minutes.");
+    await settle(away - NOW - 1_000);
+    expect(screen.getByTestId("discussion-state")).toHaveTextContent("Discussion until"); // a second before away_at
+    await settle(1_000 + 100); // just past away_at, well before the shared clock's next 30-second tick
+    expect(screen.getByTestId("discussion-state")).toHaveTextContent("Discussion ended: you were away");
     expect(detailGets(net)).toBeGreaterThanOrEqual(reads); // the page may read again; what it read said "on"
     expect(screen.getByTestId("live-region")).toHaveTextContent("Discussion ended: you were away for 15 minutes.");
     expect(screen.queryByTestId("room-discussion")).toBeNull();
@@ -327,8 +374,8 @@ describe("while time passes (all timers fake)", () => {
       }
     }
     expect(net.calls.filter((c) => c.method === "POST").map((c) => c.url)).toEqual([]);
-    expect(screen.getByTestId("discussion-state")).toHaveTextContent("Discussion ended: you were away for 15 minutes.");
-    expect(within(bar()!).getByRole("button", { name: "Start a discussion…" })).toBeInTheDocument();
+    expect(screen.getByTestId("discussion-state")).toHaveTextContent("Discussion ended: you were away");
+    expect(startButton()).not.toBeNull(); // offered, never pressed
     expect(composer()).toHaveValue("@alpha one more thing");
   });
 

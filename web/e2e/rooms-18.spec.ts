@@ -7,7 +7,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { SCENARIO_MACHINE } from "../tests/roomsScenario";
 import { origin, serverAt, watchCsp } from "./harness";
 import { call, ok, startReal, type Real } from "./realServer";
@@ -75,79 +75,151 @@ async function check(page: Page, name: string, path?: string, top = true) {
   if (path) await page.goto(path); // the same page in both browsers afterwards: controls closed, as a fresh load has them
 }
 
-const bar = (page: Page) => page.getByRole("region", { name: "Discussion" });
-/**
- * Presses a button of the discussion bar. At an iPhone's size the sticky header and the composer's dock leave the bar a
- * narrow band that no automatic scroll lands a pointer in (a person scrolls it there); the keyboard reaches it anywhere,
- * so WebKit presses Enter on it and Chromium clicks.
- */
-const press = async (page: Page, name: string) => {
-  const b = bar(page).getByRole("button", { name, exact: true });
-  if (isWebKit(page)) await b.press("Enter");
-  else await b.click();
-};
+/** A real pointer press: a tap on the iPhone (WebKit, a touch screen), a click in Chromium. Each fails if anything covers the control. */
+const tap = (page: Page, target: Locator) => (isWebKit(page) ? target.tap() : target.click());
+const startButton = (page: Page) => page.locator(".room__controls").getByRole("button", { name: "Start a discussion…" });
 const state = (page: Page) => page.getByTestId("discussion-state");
 const box = (page: Page) => page.getByRole("combobox", { name: "Message to the room" });
 const effect = (page: Page) => page.getByTestId("composer-effect");
 const sysnote = (page: Page, text: string) => page.locator(".sysnote", { hasText: text });
 
-test("a discussion: the person starts it here, sees the banner, writes, extends it and ends it", async ({ page }) => {
+test("a discussion: the person starts it here, sees it next to Send, writes, extends it and ends it, all by taps on a phone", async ({ page }) => {
   test.setTimeout(180_000);
   const csp = await watchCsp(page);
   const room = await makeRoom("Design talk", ["scout", "ranger"]);
   await open(page, `/rooms/${room}`);
-  await expect(page.getByRole("button", { name: "Start a discussion…" })).toBeVisible();
+  await expect(startButton(page)).toBeVisible();
+  await expect(state(page)).toHaveCount(0); // never had one: nothing next to Send
   await check(page, "discussion-start-offered");
 
-  // Start: the dialog, a length, one click. The server took it from this browser's session (a cookie, no bearer).
-  await press(page, "Start a discussion…");
+  // Start: the dialog, a length, one tap. The server took it from this browser's session (a cookie, no bearer).
+  await tap(page, startButton(page));
   const dlg = page.getByRole("dialog", { name: "Start a discussion?" });
   await expect(dlg).toContainText("It is limited so that seats never talk for long without you");
   await dlg.getByRole("combobox", { name: "How long, from now" }).selectOption("30");
   await check(page, "discussion-start-dialog");
-  await dlg.getByRole("button", { name: "Start discussion" }).click();
+  await tap(page, dlg.getByRole("button", { name: "Start discussion" }));
   await expect(dlg).toBeHidden();
-  await expect(state(page)).toContainText("Discussion on until");
-  await expect(state(page)).toContainText("unless you write here. 0 of 60 turns used.");
+  await expect(state(page)).toContainText("Discussion until");
+  await expect(state(page)).toContainText("0/60 turns");
+  await expect(startButton(page)).toHaveCount(0);
   await expect(sysnote(page, "Discussion on until")).toBeVisible();
   await expect(page.locator(`a[data-room-id="${room}"]`).getByTestId("room-discussion")).toBeAttached();
   const started = (await detail(room)).room.discussion;
   expect(started.ended_reason ?? "").toBe("");
-  await check(page, "discussion-on");
+  await check(page, "discussion-on", undefined, false);
 
-  // A message from the person: the preview says every seat gets a turn; sending moves the away time (a person's word).
+  // The one control opens the rest: when it ends, the away time, the turns, and the controls.
+  await tap(page, state(page));
+  let details = page.getByRole("dialog", { name: "Discussion on" });
+  await expect(details.getByTestId("discussion-detail")).toContainText("unless you write here. 0 of 60 turns used.");
+  await check(page, "discussion-on-dialog", undefined, false);
+  await tap(page, details.getByRole("button", { name: "Close", exact: true }));
+  await expect(details).toBeHidden();
+
+  // A message from the person: the preview says how many seats get a turn; sending moves the away time (a person's word).
   await page.waitForTimeout(1100); // the away time is to the second: a later word moves it later
   await box(page).fill("What would you change first?");
-  await expect(effect(page)).toContainText("Discussion on: 2 seats get a turn and reply only if they add something new.");
-  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(effect(page)).toContainText("Discussion on: 2 seats get a turn.");
+  await tap(page, page.getByRole("button", { name: "Send", exact: true }));
   await expect(page.locator("article.msg", { hasText: "What would you change first?" })).toBeVisible();
   await expect.poll(async () => Date.parse((await detail(room)).room.discussion.away_at)).toBeGreaterThan(Date.parse(started.away_at));
   const turns = (await detail(room)).turns ?? [];
   expect(turns.filter((t: { status: string }) => t.status === "queued").map((t: { seat: string }) => t.seat).sort()).toEqual(["ranger", "scout"]);
   await seatPosts(room, "scout", "I would start with the error messages.");
   await expect(page.locator("article.msg", { hasText: "start with the error messages" })).toBeVisible({ timeout: 15_000 });
-  await expect(state(page)).toContainText(/[12] of 60 turns used\./, { timeout: 15_000 });
+  await expect(state(page)).toContainText(/[12]\/60 turns/, { timeout: 15_000 });
 
-  // Change the end: a dialog, one click; the turns used stay.
-  await press(page, "Change end…");
+  // Change the end: from the control's dialog, one more dialog, one tap; the turns used stay.
+  await tap(page, state(page));
+  await tap(page, page.getByRole("dialog", { name: "Discussion on" }).getByRole("button", { name: "Change end…" }));
   const change = page.getByRole("dialog", { name: "Change when the discussion ends?" });
   await change.getByRole("combobox", { name: "How long, from now" }).selectOption("60");
-  await change.getByRole("button", { name: "Set the end" }).click();
+  await tap(page, change.getByRole("button", { name: "Set the end" }));
   await expect(change).toBeHidden();
   await expect(sysnote(page, "Discussion extended: it now ends at")).toBeVisible();
   const extended = (await detail(room)).room.discussion;
   expect(Date.parse(extended.until) - Date.parse(started.until)).toBeGreaterThan(25 * 60_000);
   expect(extended.turns_used).toBeGreaterThan(0);
 
-  // End it now: two steps, then the reason in the owner's words; a start is offered again.
-  await press(page, "End discussion");
-  await press(page, "Confirm end");
-  await expect(state(page)).toHaveText(/Discussion ended: you turned it off\./);
+  // End it now: two taps in the control's dialog; the dialog then says why it ended and offers a new start.
+  await tap(page, state(page));
+  details = page.getByRole("dialog", { name: "Discussion on" });
+  await tap(page, details.getByRole("button", { name: "End discussion" }));
+  await tap(page, details.getByRole("button", { name: "Confirm end" }));
+  const ended = page.getByRole("dialog", { name: "Discussion ended" });
+  await expect(ended.getByTestId("discussion-detail")).toHaveText("Discussion ended: you turned it off.");
+  await expect(ended.getByRole("button", { name: "Start a discussion…" })).toBeVisible();
+  await expect(state(page)).toContainText("ended: turned off");
+  await check(page, "discussion-ended-dialog", undefined, false);
+  await tap(page, ended.getByRole("button", { name: "Close", exact: true }));
   await expect(sysnote(page, "Discussion ended: the owner turned it off.")).toBeVisible();
-  await expect(bar(page).getByRole("button", { name: "Start a discussion…" })).toBeVisible();
+  await expect(startButton(page)).toBeVisible();
   expect((await detail(room)).room.discussion.ended_reason).toBe("off");
-  await check(page, "discussion-ended");
+  await check(page, "discussion-ended", undefined, false);
   expect(await csp.violations()).toEqual([]);
+});
+
+/**
+ * The height the messages get on a phone: from the bottom of what sticks at the top (the shell's header, the room's name
+ * line) to the top of what sticks at the bottom (the dock, the navigation), with the room at its newest message.
+ */
+async function messageRoom(page: Page) {
+  return page.evaluate(() => {
+    const r = (s: string) => document.querySelector(s)?.getBoundingClientRect();
+    const top = Math.max(r(".shell__header")?.bottom ?? 0, r(".room__title")?.bottom ?? 0);
+    const dock = r(".dock");
+    const nav = r(".shell__nav");
+    const bottom = Math.min(innerHeight, dock && dock.height > 0 ? dock.top : innerHeight, nav && nav.height > 0 ? nav.top : innerHeight);
+    return Math.round(bottom - top);
+  });
+}
+/**
+ * main's numbers (282e719, no discussion feature), measured with messageRoom in the same room (two seats, the same eight
+ * messages, the composer empty and not focused, scrolled to the newest message) by a throwaway copy of this test run
+ * against main's own build: 350 px in Chromium at 360x740 and 404 px in WebKit (iPhone 15) at 390x844.
+ */
+const MAIN_MESSAGE_ROOM = { chromium: 350, webkit: 404 };
+
+test("on a phone the discussion's control is in view at once, the preview stays at two lines, and the messages keep main's room", async ({ page }) => {
+  test.setTimeout(180_000);
+  const webkit = isWebKit(page);
+  const room = await makeRoom("Long talk", ["scout", "ranger"]);
+  for (let i = 0; i < 8; i++) await seatPosts(room, "scout", `Message ${i}: a line of text long enough to wrap once on a phone screen.`);
+  await page.context().addCookies(real.cookies);
+  const size = webkit ? { width: 390, height: 844 } : { width: 360, height: 740 };
+  await page.setViewportSize(size);
+  await page.goto(`/rooms/${room}`);
+  await expect(page.locator("article.msg").first()).toBeVisible();
+  await tap(page, startButton(page));
+  await tap(page, page.getByRole("dialog", { name: "Start a discussion?" }).getByRole("button", { name: "Start discussion" }));
+  await expect(state(page)).toContainText("0/60 turns");
+  await page.evaluate(() => {
+    (document.activeElement as HTMLElement | null)?.blur();
+    window.scrollTo(0, document.documentElement.scrollHeight);
+  });
+  await page.waitForTimeout(300);
+  await expect(state(page)).toBeInViewport({ ratio: 1 });
+  // The phone drops the lead word (the line above says "Discussion on") and the away time, so the control shares Send's row.
+  await expect(state(page).locator(".discussion-status__wide")).toBeHidden();
+  const [sendBox, stateBox] = [await page.getByRole("button", { name: "Send", exact: true }).boundingBox(), await state(page).boundingBox()];
+  expect(Math.abs(sendBox!.y + sendBox!.height / 2 - (stateBox!.y + stateBox!.height / 2)), "the control is on Send's row").toBeLessThan(8);
+  await expect(effect(page)).toContainText("Discussion on: 2 seats get a turn.");
+  const lines = await effect(page).evaluate((e) => {
+    const cs = getComputedStyle(e);
+    const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.5;
+    return Math.round(e.getBoundingClientRect().height / lh);
+  });
+  expect(lines, "the preview's lines").toBeLessThanOrEqual(2);
+  const height = await messageRoom(page);
+  const main = webkit ? MAIN_MESSAGE_ROOM.webkit : MAIN_MESSAGE_ROOM.chromium;
+  test.info().annotations.push({ type: "message room", description: `${height} px at ${size.width}x${size.height} (main: ${main} px)` });
+  console.log(`MESSAGE-ROOM ${webkit ? "webkit" : "chromium"} ${size.width}x${size.height}: ${height} px (main ${main} px)`);
+  expect(height, "the messages' height on a phone, against main's").toBeGreaterThanOrEqual(main);
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, `rooms18-discussion-phone-height.${webkit ? "phone-webkit" : "phone"}.png`) });
+  // The control opens where it is, with a tap.
+  await tap(page, state(page));
+  await expect(page.getByRole("dialog", { name: "Discussion on" })).toBeVisible();
 });
 
 test("a shown name: set from the roster, a refusal in the server's words, cleared again; @name in the composer names the handle", async ({ page }) => {

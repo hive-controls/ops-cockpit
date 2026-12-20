@@ -2,7 +2,7 @@
 // discussion's state as of a moment (with the end the server derives on read), its words, and how a seat is named.
 import { describe, expect, it } from "vitest";
 import type { RoomDiscussion, SeatInfo } from "../generated/cockpitapi";
-import { DISCUSSION_MINUTES, discussionEndWords, discussionOn, discussionOnWords, discussionView, effectLine, seatName, suggestMentions } from "./model";
+import { DISCUSSION_MINUTES, discussionEndWords, discussionLabel, discussionNextEnd, discussionOn, discussionOnWords, discussionView, effectLine, seatName, suggestMentions } from "./model";
 
 const seat = (handle: string, state?: string, extra: Partial<SeatInfo> = {}): SeatInfo => ({ handle, model: "model-x", ...(state ? { state } : {}), ...extra });
 const members = [seat("alpha", "idle"), seat("beta", "idle"), seat("gamma", "muted"), seat("delta", "empty"), seat("eps", "waking"), seat("zeta", "unreachable")];
@@ -63,12 +63,14 @@ describe("shown names (rooms.alias)", () => {
 });
 
 describe("the preview in a discussion (rooms.discussion)", () => {
-  it("every other member that can answer gets a turn; mentions first; a word from the owner moves the away limit", () => {
+  it("every other member that can answer gets a turn; mentions first; the line says only that (two lines at most on a phone)", () => {
     const plain = effectLine({ ...base, discussion: true, text: "thoughts?" });
-    expect(plain.text).toMatch(/^Discussion on: 3 seats get a turn and reply only if they add something new\. Sending counts as you being here for 15 more minutes\./);
+    expect(plain.text).toBe("Discussion on: 3 seats get a turn.");
     expect(plain.starts).toEqual(["alpha", "beta", "zeta"]);
     const named = effectLine({ ...base, discussion: true, text: "@beta first" });
-    expect(named.text).toMatch(/^@beta \(model-x\) takes a turn\. Discussion on: 2 other seats also get a turn and reply only if they add something new\./);
+    expect(named.text).toBe("@beta (model-x) takes a turn. Discussion on: 2 other seats also get a turn.");
+    // The budget line is the discussion dialog's to say; without a discussion it is as before.
+    expect(effectLine({ ...base, text: "thoughts?" }).text).toBe("No seat will take a turn. Seat turns: 4 of 6 left now; sending sets them back to 6.");
     expect(named.starts).toEqual(["beta", "alpha", "zeta"]);
     expect(effectLine({ ...base, members: [seat("alpha", "idle"), seat("beta", "idle")], discussion: true, text: "@alpha @beta" }).text).toMatch(/Discussion on: no other seat gets a new turn\./);
     expect(effectLine({ ...base, members: [seat("eps", "working")], discussion: true, text: "x" }).text).toMatch(/^Discussion on: no seat gets a new turn\./);
@@ -119,6 +121,22 @@ describe("a discussion's state as of a moment", () => {
     expect(discussionOnWords(on, clock).head).toBe("Discussion on until 30m. It ends at 15m unless you write here. 12 of 60 turns used.");
     const late = discussionView(d({ untilMin: 10, awayMin: 15 }), T0) as typeof on;
     expect(discussionOnWords(late, clock).head).toBe("Discussion on until 10m. 0 of 60 turns used.");
+  });
+  it("the compact control's words: the end and turns while on (the away time on a wide screen), the short reason after", () => {
+    const clock = (ms: number) => `${(ms - T0) / MIN}m`;
+    const on = discussionView(d({ turns_used: 12 }), T0)!;
+    expect(discussionLabel(on, clock)).toEqual({ lead: "Discussion", rest: "until 30m · 12/60 turns", wide: " · ends 15m unless you write" });
+    expect(discussionLabel(discussionView(d({ untilMin: 10, awayMin: 15 }), T0)!, clock)).toEqual({ lead: "Discussion", rest: "until 10m · 0/60 turns", wide: "" });
+    const short: Record<string, string> = { time: "time up", away: "you were away", turns: "60 turns", off: "turned off", paused: "room paused", closed: "room closed" };
+    for (const [reason, w] of Object.entries(short)) expect(discussionLabel(discussionView(d({ ended_reason: reason }), T0)!).rest).toBe(`ended: ${w}`);
+    expect(discussionLabel(discussionView(d({ ended_reason: "eclipse" }), T0)!).rest).toBe("ended");
+  });
+  it("the next instant it ends by itself: the earlier of until and away_at, none once ended", () => {
+    expect(discussionNextEnd(d({ untilMin: 30, awayMin: 15 }), T0)).toBe(T0 + 15 * MIN);
+    expect(discussionNextEnd(d({ untilMin: 10, awayMin: 15 }), T0)).toBe(T0 + 10 * MIN);
+    expect(discussionNextEnd(d({ awayMin: 15 }), T0 + 15 * MIN)).toBeUndefined();
+    expect(discussionNextEnd(d({ ended_reason: "off" }), T0)).toBeUndefined();
+    expect(discussionNextEnd(undefined, T0)).toBeUndefined();
   });
   it("offers a few lengths, none above the server's 120 minutes", () => {
     expect(DISCUSSION_MINUTES).toEqual([15, 30, 60, 90, 120]);

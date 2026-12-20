@@ -20,8 +20,7 @@ import { CloseRoomDialog } from "./dialogs";
 import { Composer, type ComposerHandle } from "./Composer";
 import { discussionOn, promptViews, promptsWords, roomHref, roomStateView, turnLimit, viewIsDefault, ownerCommand, waitingReason, type PromptView, type RoomsParams } from "./model";
 import { CopyAsCommand, OwnerFailure, PendingButton, useInvitesEnabled, useOwnerAction, useOwnerEnabled, useRoomFeatures } from "./owner";
-import { DiscussionBar } from "./Discussion";
-import { useNow } from "../lib/time";
+import { DiscussionStatus, StartDiscussion, useDiscussionNow } from "./Discussion";
 import { TranscriptItems, type TranscriptShared } from "./Transcript";
 import { useTranscript } from "./useTranscript";
 import { showingLine } from "./items";
@@ -196,9 +195,9 @@ export function RoomBody({
 }) {
   const owner = useOwnerEnabled();
   const features = useRoomFeatures();
-  const now = useNow();
   const announce = useAnnounce();
   const room = detail.room;
+  const now = useDiscussionNow(room.discussion);
   const st = roomStateView(room);
   const closed = st.kind === "closed";
   const paused = st.kind === "paused";
@@ -302,6 +301,7 @@ export function RoomBody({
               <CopyAsCommand compact command={ownerCommand.setLead(id)} />
             </span>
           ) : null}
+          {features.discussion ? <StartDiscussion room={id} discussion={room.discussion} closed={closed} paused={paused} /> : null}
           <button type="button" className="btn" onClick={() => setClosing(true)}>
             Close room…
           </button>
@@ -309,6 +309,9 @@ export function RoomBody({
       ) : null}
     </div>
   );
+
+  // The discussion's one control: next to Send, where a phone keeps it in view (or under the note when there is no composer).
+  const discussionStatus = features.discussion && room.discussion ? <DiscussionStatus room={id} discussion={room.discussion} closed={closed} paused={paused} /> : null;
 
   return (
     <div className="room" data-room={id}>
@@ -345,8 +348,6 @@ export function RoomBody({
         ) : null}
         <OwnerFailure error={pause.error ?? takeLead.error} />
       </div>
-
-      {features.discussion ? <DiscussionBar room={id} discussion={room.discussion} closed={closed} paused={paused} /> : null}
 
       {paused && !closed ? (
         <StatusBanner tone="warn" glyph="paused">
@@ -469,9 +470,11 @@ export function RoomBody({
             all={features.all}
             alias={features.alias}
             discussion={features.discussion && discussionOn(room.discussion, now)}
+            aside={discussionStatus}
             onSent={tx.jumpLatest}
           />
         )}
+        {(closed || !owner) && discussionStatus ? <div className="dock__status">{discussionStatus}</div> : null}
       </div>
 
       {closing ? <CloseRoomDialog room={id} name={name} onClose={() => setClosing(false)} onDone={() => setClosing(false)} /> : null}

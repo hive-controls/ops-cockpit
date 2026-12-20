@@ -13,7 +13,7 @@ import { RoomStateClosed, type RoomSummary } from "../generated/cockpitapi";
 import { clockWords, discussionView, groupRooms, omitsWhatIsEmpty, listCommand, roomHref, roomStateView, waitingReason, type RoomsParams } from "./model";
 import { useOwnerEnabled, useRoomFeatures } from "./owner";
 import { Glyph } from "../components/Icon";
-import { useNow } from "../lib/time";
+import { useDiscussionNow } from "./Discussion";
 import { RequestsPanel } from "./Requests";
 import type { UseQueryResult } from "@tanstack/react-query";
 
@@ -21,7 +21,7 @@ export function RoomRow({ room, selected, view }: { room: RoomSummary; selected:
   const st = roomStateView(room);
   const reason = waitingReason(room);
   const seats = room.member_count ?? room.members?.length ?? (omitsWhatIsEmpty(room) ? 0 : undefined);
-  const now = useNow();
+  const now = useDiscussionNow(room.discussion);
   const { discussion: discussions } = useRoomFeatures();
   const talk = discussions ? discussionView(room.discussion, now) : undefined;
   return (
