@@ -63,6 +63,19 @@ var ownerActions = map[string]ownerAction{
 	cockpitapi.RoomOwnerDiscuss:        {checkDiscuss, applyDiscuss},
 }
 
+// OwnerActions returns the names of the owner actions, sorted: the {action}
+// values POST /v1/rooms/owner/{action} serves, each a state change the admin
+// token may make. internal/app's A11 test lists them one by one, so a new
+// action must be read against ADR-0008 A11 before it passes.
+func OwnerActions() []string {
+	names := make([]string, 0, len(ownerActions))
+	for name := range ownerActions {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
+}
+
 // handleOwner is POST /v1/rooms/owner/{action}; an action the server does not define is 404.
 func (s *service) handleOwner(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("action")

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -20,6 +21,7 @@ import (
 	"github.com/hive-controls/ops-cockpit/internal/config"
 	"github.com/hive-controls/ops-cockpit/internal/feature"
 	"github.com/hive-controls/ops-cockpit/internal/httpapi"
+	"github.com/hive-controls/ops-cockpit/internal/rooms"
 	"github.com/hive-controls/ops-cockpit/internal/session"
 	"github.com/hive-controls/ops-cockpit/internal/store"
 	"github.com/hive-controls/ops-cockpit/internal/stream"
@@ -242,6 +244,9 @@ func TestApprovalsMigrateAnExistingDatabase(t *testing.T) {
 // only by the ops-cockpit token command on the host, and a machine is removed
 // only by ops-cockpit nodes forget). A route added to this list must be read
 // against that rule first; the test fails until it is listed.
+// ownerRoute is the owner actions' route with the action left to fill in.
+const ownerRoute = "POST " + cockpitapi.RouteRoomsOwner + "/"
+
 var adminWrites = map[string]string{
 	"POST " + cockpitapi.RouteApprovals:                                              "upload an approval request (only for an id that never held a machine token)",
 	"POST " + cockpitapi.RouteApprovals + "/{id}" + cockpitapi.ApprovalsStatusSuffix: "machine status: the admin token is refused in the handler",
@@ -260,7 +265,6 @@ var adminWrites = map[string]string{
 	"POST /v1/rooms/busy":            "rooms: seat action",
 	"POST /v1/rooms/join":            "rooms: seat action",
 	"POST /v1/rooms/leave":           "rooms: seat action",
-	"POST /v1/rooms/owner/{action}":  "rooms: the owner actions of owner.go; they touch rooms tables only (seats are room seats, not machines)",
 	"POST /v1/rooms/pass":            "rooms: seat action",
 	"POST /v1/rooms/pin":             "rooms: seat action",
 	"POST /v1/rooms/post":            "rooms: seat action",
@@ -275,6 +279,28 @@ var adminWrites = map[string]string{
 	"POST /v1/rooms/seats/invites":   "rooms: list a seat's room invites",
 	"POST /v1/rooms/seats/take":      "rooms: take a room seat",
 	"POST /v1/rooms/wait":            "rooms: wait for a turn",
+
+	// POST /v1/rooms/owner/{action}, one entry per action (rooms.OwnerActions):
+	// each changes rooms tables only; a seat is a room seat, not a machine.
+	ownerRoute + cockpitapi.RoomOwnerCreate:         "rooms owner: create a room",
+	ownerRoute + cockpitapi.RoomOwnerAddMember:      "rooms owner: add a seat to a room",
+	ownerRoute + cockpitapi.RoomOwnerRemoveMember:   "rooms owner: remove a seat from a room",
+	ownerRoute + cockpitapi.RoomOwnerSend:           "rooms owner: post as the owner",
+	ownerRoute + cockpitapi.RoomOwnerForceTurn:      "rooms owner: give a seat a turn",
+	ownerRoute + cockpitapi.RoomOwnerPause:          "rooms owner: pause a room",
+	ownerRoute + cockpitapi.RoomOwnerClose:          "rooms owner: close a room",
+	ownerRoute + cockpitapi.RoomOwnerMute:           "rooms owner: mute a seat",
+	ownerRoute + cockpitapi.RoomOwnerDeleteSeat:     "rooms owner: delete a room seat (not a machine, not a token)",
+	ownerRoute + cockpitapi.RoomOwnerSetBudget:      "rooms owner: set a room's turn budget",
+	ownerRoute + cockpitapi.RoomOwnerDismiss:        "rooms owner: dismiss an ask or a turn",
+	ownerRoute + cockpitapi.RoomOwnerConfirmRequest: "rooms owner: confirm a seat request",
+	ownerRoute + cockpitapi.RoomOwnerDenyRequest:    "rooms owner: deny a seat request",
+	ownerRoute + cockpitapi.RoomOwnerInvite:         "rooms owner: make a room invite",
+	ownerRoute + cockpitapi.RoomOwnerShowInvite:     "rooms owner: show an invite's code",
+	ownerRoute + cockpitapi.RoomOwnerRevokeInvite:   "rooms owner: revoke a room invite",
+	ownerRoute + cockpitapi.RoomOwnerSetLead:        "rooms owner: set the room lead",
+	ownerRoute + cockpitapi.RoomOwnerSetAlias:       "rooms owner: set a seat's shown name",
+	ownerRoute + cockpitapi.RoomOwnerDiscuss:        "rooms owner: start or extend a discussion (refused to the admin token in the handler)",
 }
 
 // TestAdminTokenCannotManageMachinesOverHTTP builds the full router with every
@@ -313,7 +339,21 @@ func TestAdminTokenCannotManageMachinesOverHTTP(t *testing.T) {
 		if method == http.MethodGet || method == http.MethodHead {
 			continue
 		}
-		if admin.SatisfiesRequest(tier, method) {
+		if !admin.SatisfiesRequest(tier, method) {
+			continue
+		}
+		// A wildcard that names a resource (an id) is one action; one that
+		// names the action itself is expanded to every value the lane serves,
+		// so a new action changes the list. Any other wildcard must be
+		// classified here before the test passes.
+		switch {
+		case pattern == ownerRoute+"{action}":
+			for _, a := range rooms.OwnerActions() {
+				got = append(got, ownerRoute+a)
+			}
+		case strings.Contains(strings.NewReplacer("{id}", "", "{machine_id}", "").Replace(pattern), "{"):
+			t.Errorf("admin-tier write %q has a wildcard this test does not know: say what each value does, then expand it here", pattern)
+		default:
 			got = append(got, pattern)
 		}
 	}
@@ -329,7 +369,8 @@ func TestAdminTokenCannotManageMachinesOverHTTP(t *testing.T) {
 	}
 	for _, p := range got {
 		low := strings.ToLower(p)
-		for _, word := range []string{"token", "/nodes/", "forget", "revoke"} {
+		// revoke_invite revokes a room invite: a word alone decides nothing, the list above does.
+		for _, word := range []string{"token", "/nodes/", "forget", "machine"} {
 			if strings.Contains(low, word) {
 				t.Errorf("admin-tier write %q names %q", p, word)
 			}
@@ -337,18 +378,45 @@ func TestAdminTokenCannotManageMachinesOverHTTP(t *testing.T) {
 	}
 }
 
-// TestMachineTokensAndNodeRemovalAreHostOnly: the statements that issue or
-// revoke a machine token, and the one that removes a machine's inventory,
-// live in one file each, and the functions that run them are called only
-// from the ops-cockpit command (the host), never from a lane under internal/.
+// tokenTable is the machine token table's name in any case; writeSQL is any
+// SQL statement that can write, remove or reshape a table's rows (SQLite's
+// verbs, with an optional OR clause), its table and, for an UPDATE, the first
+// column it sets. Both are matched without regard to case, as SQLite reads
+// them.
+var (
+	tokenTable = regexp.MustCompile(`(?i)\bsession_machine_tokens\b`)
+	writeSQL   = regexp.MustCompile("(?is)\\b(insert(?:\\s+or\\s+\\w+)?\\s+into|replace\\s+into|update(?:\\s+or\\s+\\w+)?|delete\\s+from|drop\\s+table(?:\\s+if\\s+exists)?|alter\\s+table|truncate(?:\\s+table)?)" +
+		"\\s+[\"'`\\[]?(session_machine_tokens|nodes_inventory)\\b[\"'`\\]]?(?:\\s+set\\s+[\"'`\\[]?(\\w+))?")
+)
+
+// hostOnlyWrites is every write to the two tables that decide whether a
+// machine id holds a token (the admin upload rule, ADR-0008 A11) and whether
+// a machine is listed, with the one file allowed to make it. Key: the verb
+// and, for an UPDATE, the column it sets.
+var hostOnlyWrites = map[string]map[string]string{
+	"session_machine_tokens": {
+		"insert":              "internal/session/tokens.go", // Issue
+		"update revoked_at":   "internal/session/tokens.go", // Revoke and RevokeAll: a revoked row stays
+		"update last_used_at": "internal/session/activity.go",
+	},
+	"nodes_inventory": {
+		"insert": "internal/nodes/store.go",
+		"delete": "internal/nodes/store.go", // Forget, run only by ops-cockpit nodes forget
+	},
+}
+
+// TestMachineTokensAndNodeRemovalAreHostOnly reads every Go and SQL source
+// file of the repository (tests excepted). The machine token table is named
+// only inside internal/session; every statement that writes the token table
+// or the node inventory is one of hostOnlyWrites, in its one file (nothing
+// deletes, replaces, drops or truncates a token row); and the functions that
+// issue or revoke a token or forget a machine are called only from cmd/ (the
+// host), never from a lane under internal/. The match ignores case. What it
+// cannot see is a table name built at run time from pieces.
 func TestMachineTokensAndNodeRemovalAreHostOnly(t *testing.T) {
-	statements := map[string]string{
-		"INSERT INTO session_machine_tokens":           "session/tokens.go",
-		"UPDATE session_machine_tokens SET revoked_at": "session/tokens.go",
-		"DELETE FROM nodes_inventory":                  "nodes/store.go",
-	}
 	callers := []string{"tokens.Issue(", "store.RevokeAll(", "store.Revoke(", "nodes.Forget(", ".Issue(ctx", ".RevokeAll(ctx"}
 	root := filepath.Join("..", "..")
+	seen := map[string]bool{}
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -359,7 +427,7 @@ func TestMachineTokensAndNodeRemovalAreHostOnly(t *testing.T) {
 			}
 			return nil
 		}
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+		if !(strings.HasSuffix(path, ".go") || strings.HasSuffix(path, ".sql")) || strings.HasSuffix(path, "_test.go") {
 			return nil
 		}
 		b, err := os.ReadFile(path)
@@ -367,10 +435,20 @@ func TestMachineTokensAndNodeRemovalAreHostOnly(t *testing.T) {
 			return err
 		}
 		rel := filepath.ToSlash(strings.TrimPrefix(path, root+string(filepath.Separator)))
-		for stmt, home := range statements {
-			if strings.Contains(string(b), stmt) && rel != "internal/"+home {
-				t.Errorf("%s runs %q; only internal/%s may", rel, stmt, home)
+		if !strings.HasPrefix(rel, "internal/session/") && tokenTable.Match(b) {
+			t.Errorf("%s names the machine token table; only internal/session may", rel)
+		}
+		for _, m := range writeSQL.FindAllSubmatch(b, -1) {
+			table := strings.ToLower(string(m[2]))
+			key := strings.ToLower(strings.Fields(string(m[1]))[0])
+			if key == "update" {
+				key += " " + strings.ToLower(string(m[3]))
 			}
+			if home, ok := hostOnlyWrites[table][key]; !ok || home != rel {
+				t.Errorf("%s: %q on %s; the allowed writes are %v", rel, key, table, hostOnlyWrites[table])
+				continue
+			}
+			seen[table+" "+key] = true
 		}
 		if strings.HasPrefix(rel, "internal/") {
 			for _, c := range callers {
@@ -383,5 +461,14 @@ func TestMachineTokensAndNodeRemovalAreHostOnly(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	// The scan found what it guards (a pattern that matched nothing would pass
+	// without looking).
+	for table, writes := range hostOnlyWrites {
+		for key := range writes {
+			if !seen[table+" "+key] {
+				t.Errorf("no %q on %s was found: the scan or the list is out of date", key, table)
+			}
+		}
 	}
 }

@@ -67,7 +67,14 @@ func writeRefusal(w http.ResponseWriter, r *refusal) {
 // ignored, as everywhere in the contract.
 func readObject(w http.ResponseWriter, r *http.Request, v any) bool {
 	var raw json.RawMessage
-	if !httpapi.ReadJSON(w, r, httpapi.JSONBody{Hint: "send one JSON object of the shape of this route"}, &raw) {
+	// ValidUTF8: every field is stored as sent, so bad bytes are refused, not
+	// replaced (the contract: a field that breaks its rule is 400 and nothing
+	// is stored). The route's body cap is the reader's (capped).
+	if !httpapi.ReadJSON(w, r, httpapi.JSONBody{ValidUTF8: true, Hint: "send one JSON object of the shape of this route"}, &raw) {
+		return false
+	}
+	if loneSurrogate(raw) {
+		httpapi.WriteError(w, http.StatusBadRequest, "malformed request body", "a \\u escape names half of a surrogate pair: send valid UTF-8")
 		return false
 	}
 	if t := bytes.TrimLeft(raw, " \t\r\n"); len(t) == 0 || t[0] != '{' {
@@ -79,6 +86,43 @@ func readObject(w http.ResponseWriter, r *http.Request, v any) bool {
 		return false
 	}
 	return true
+}
+
+// loneSurrogate reports a \u escape in valid JSON that names one half of a
+// UTF-16 surrogate pair without the other: the decoder would store U+FFFD in
+// its place, which is not what was sent. In valid JSON every backslash is
+// inside a string and starts an escape, so the escapes are read in order.
+func loneSurrogate(raw []byte) bool {
+	hex4 := func(i int) (rune, bool) {
+		if i+6 > len(raw) || raw[i] != '\\' || raw[i+1] != 'u' {
+			return 0, false
+		}
+		n, err := strconv.ParseUint(string(raw[i+2:i+6]), 16, 16)
+		return rune(n), err == nil
+	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] != '\\' {
+			continue
+		}
+		c, ok := hex4(i)
+		if !ok {
+			i++ // a two-character escape such as \" or \\
+			continue
+		}
+		switch {
+		case c >= 0xDC00 && c <= 0xDFFF:
+			return true // a low half with no high half before it
+		case c >= 0xD800 && c <= 0xDBFF:
+			lo, ok := hex4(i + 6)
+			if !ok || lo < 0xDC00 || lo > 0xDFFF {
+				return true
+			}
+			i += 11
+		default:
+			i += 5
+		}
+	}
+	return false
 }
 
 // write runs fn in one transaction through the database's write gate. A

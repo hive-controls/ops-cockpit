@@ -57,6 +57,15 @@
 // enrolment reads expired the same way with EnrolmentMaxTTLSeconds. No timer
 // moves a row: every read and every state check applies the rule.
 //
+// # Bodies
+//
+// Each route that takes a body caps it (limits.go): the longest valid body,
+// derived from the contract's field limits, plus an allowance; a longer body
+// is 413 at the route's body step, before any of it is parsed. A body must be
+// one JSON object of valid UTF-8, and no \u escape may name half of a
+// surrogate pair: either is 400 and stores nothing, because the decoder would
+// otherwise store U+FFFD in place of what was sent.
+//
 // # Wake events
 //
 // cockpitapi.StreamEventApprovals with the request id only, after a stored
@@ -101,13 +110,13 @@ func newFeature(enabled bool, now func() time.Time) feature.Feature {
 func register(rt *httpapi.Router, d feature.Deps, now func() time.Time) {
 	s := newService(d, now)
 	const a, e = cockpitapi.RouteApprovals, cockpitapi.RouteApprovalEnrolments
-	rt.HandleFunc("POST "+a, auth.RequireMachine, s.handleUpload)
+	rt.HandleFunc("POST "+a, auth.RequireMachine, capped(maxUploadBody, s.handleUpload)) // body cap: maxUploadBody = 23536 bytes
 	rt.HandleFunc("GET "+a, auth.RequireRead, s.handleList)
 	rt.HandleFunc("GET "+a+"/{id}", auth.RequireRead, s.handleGet)
-	rt.HandleFunc("POST "+a+"/{id}"+cockpitapi.ApprovalsApproveSuffix, auth.RequirePerson, s.handleApprove)
-	rt.HandleFunc("POST "+a+"/{id}"+cockpitapi.ApprovalsDenySuffix, auth.RequirePerson, s.handleDeny)
-	rt.HandleFunc("POST "+a+"/{id}"+cockpitapi.ApprovalsStatusSuffix, auth.RequireMachine, s.handleStatus)
-	rt.HandleFunc("POST "+e, auth.RequireMachine, s.handleEnrol)
+	rt.HandleFunc("POST "+a+"/{id}"+cockpitapi.ApprovalsApproveSuffix, auth.RequirePerson, capped(maxApproveBody, s.handleApprove)) // body cap: maxApproveBody = 45574 bytes
+	rt.HandleFunc("POST "+a+"/{id}"+cockpitapi.ApprovalsDenySuffix, auth.RequirePerson, capped(maxDenyBody, s.handleDeny))          // body cap: maxDenyBody = 7168 bytes
+	rt.HandleFunc("POST "+a+"/{id}"+cockpitapi.ApprovalsStatusSuffix, auth.RequireMachine, capped(maxStatusBody, s.handleStatus))   // body cap: maxStatusBody = 4096 bytes
+	rt.HandleFunc("POST "+e, auth.RequireMachine, capped(maxEnrolBody, s.handleEnrol))                                              // body cap: maxEnrolBody = 5854 bytes
 	rt.HandleFunc("GET "+e+"/{id}", auth.RequireRead, s.handleGetEnrolment)
-	rt.HandleFunc("POST "+e+"/{id}"+cockpitapi.EnrolmentsCompleteSuffix, auth.RequirePerson, s.handleComplete)
+	rt.HandleFunc("POST "+e+"/{id}"+cockpitapi.EnrolmentsCompleteSuffix, auth.RequirePerson, capped(maxCompleteBody, s.handleComplete)) // body cap: maxCompleteBody = 79876 bytes
 }
