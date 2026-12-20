@@ -1038,3 +1038,117 @@ func TestOneWriteQueuesMentionsThenTheLeadThenDiscussionTurns(t *testing.T) {
 		t.Errorf("outside a discussion the post queued %v, want %v (contract 1.7)", got, want)
 	}
 }
+
+// ---- asks to the lead in a discussion ----------------------------------------------
+
+// TestAnAskInADiscussionStaysWithTheLead: an ask in a quiet room goes to the lead
+// (rule 1) and gets the lead a turn, in a discussion as outside one. In a
+// discussion the lead's turn is queued after the mention turns, and the ask must
+// not be taken from the lead before that turn exists.
+func TestAnAskInADiscussionStaysWithTheLead(t *testing.T) {
+	for _, discussion := range []bool{false, true} {
+		e := newEnv(t)
+		alpha, bravo, lead := e.seatNamed("alpha"), e.seatNamed("bravo"), e.seatNamed("lead")
+		room := e.room(alpha, bravo, lead)
+		e.ownerOK(cockpitapi.RoomOwnerSetLead, ownerReq{Room: room, Seat: lead})
+		if discussion {
+			e.discuss(room, 30)
+		}
+		res := e.postOK(alpha, room, "@owner may I go ahead")
+		if _, ok := queuedTurn(e.detail(room), lead); !ok {
+			t.Errorf("discussion=%v: the lead has no turn for the ask", discussion)
+		}
+		if n := e.count(`SELECT COUNT(*) FROM rooms_asks WHERE room_id = ? AND seq = ? AND ask_to = ?`, room, res.Seq, lead); n != 1 {
+			t.Errorf("discussion=%v: the ask is not with the lead (ask_to) right after the post", discussion)
+		}
+		if d := e.detail(room); len(d.Prompts) != 0 {
+			t.Errorf("discussion=%v: the ask is already a prompt of the owner: %+v", discussion, d.Prompts)
+		}
+		if !slices.Contains(res.Notes, askedLead(lead)) {
+			t.Errorf("discussion=%v: notes %q, want the note that the ask went to the lead", discussion, res.Notes)
+		}
+	}
+}
+
+// TestAnAskIsTheOwnersWhenTheLimitLeavesTheLeadNoTurn: when the post's mention
+// turns reach the 60-turn limit, the discussion ends inside the write and the lead's
+// deferred turn is judged by the budget. Refused, the ask is the owner's at once,
+// and the note says so.
+func TestAnAskIsTheOwnersWhenTheLimitLeavesTheLeadNoTurn(t *testing.T) {
+	e := newEnv(t)
+	alpha, bravo, charlie, lead := e.seatNamed("alpha"), e.seatNamed("bravo"), e.seatNamed("charlie"), e.seatNamed("lead")
+	room := e.room(alpha, bravo, charlie, lead)
+	e.ownerOK(cockpitapi.RoomOwnerSetLead, ownerReq{Room: room, Seat: lead})
+	e.ownerOK(cockpitapi.RoomOwnerSetBudget, ownerReq{Room: room, Budget: ptr(1)})
+	e.discuss(room, 30)
+	e.sql(`UPDATE rooms_rooms SET discussion_turns = ? WHERE id = ?`, cockpitapi.RoomMaxDiscussionTurns-1, room)
+
+	// @bravo is free and the 60th turn (the end); @charlie then spends the one turn of
+	// the budget, and the lead's turn finds it spent.
+	res := e.postOK(alpha, room, "@bravo @charlie @owner may I go ahead")
+	if got := e.discOf(room).EndedReason; got != cockpitapi.DiscussionEndedTurns {
+		t.Fatalf("the discussion ended by %q, want %q", got, cockpitapi.DiscussionEndedTurns)
+	}
+	d := e.detail(room)
+	if _, ok := queuedTurn(d, lead); ok {
+		t.Fatal("the lead got a turn although the budget was spent")
+	}
+	if n := e.count(`SELECT COUNT(*) FROM rooms_asks WHERE room_id = ? AND seq = ? AND ask_to = ''`, room, res.Seq); n != 1 {
+		t.Error("the ask is not the owner's (ask_to) right after the post")
+	}
+	if got := e.askPrompts(room); !slices.Contains(got, res.Seq) {
+		t.Errorf("the owner's ask prompts are %v, want #%d", got, res.Seq)
+	}
+	if !slices.Contains(res.Notes, leadCannot(lead)) || slices.Contains(res.Notes, askedLead(lead)) {
+		t.Errorf("notes %q, want only the note that the ask went to the owner", res.Notes)
+	}
+}
+
+// ---- who is a person -----------------------------------------------------------------
+
+// TestOnlyACookieWithTheOriginStartsADiscussion: a session cookie without the
+// server's Origin, with another Origin, or sent together with the admin token
+// never starts a discussion, and nothing is stored.
+func TestOnlyACookieWithTheOriginStartsADiscussion(t *testing.T) {
+	e := newEnv(t)
+	alpha, bravo := e.seatNamed("alpha"), e.seatNamed("bravo")
+	room := e.room(alpha, bravo)
+	cookie := e.humanCookie()
+	body := ownerReq{Room: room, Minutes: ptr(30)}
+	path := cockpitapi.RouteRoomsOwner + "/" + cockpitapi.RoomOwnerDiscuss
+	for _, c := range []call{
+		{method: http.MethodPost, path: path, body: body, cookie: cookie},
+		{method: http.MethodPost, path: path, body: body, cookie: cookie, origin: "https://elsewhere.example"},
+		{method: http.MethodPost, path: path, body: body, cookie: cookie, origin: testOrigin, bearer: e.creds.admin},
+	} {
+		if w := e.do(c); w.Code != http.StatusForbidden {
+			t.Errorf("origin %q bearer %v: discuss answered %d, want 403", c.origin, c.bearer != "", w.Code)
+		}
+	}
+	if d := e.disc(room); d != nil {
+		t.Errorf("a refused start stored a discussion: %+v", d)
+	}
+}
+
+// TestTheOwnersAllInADiscussionCountsNothing: the owner's "@all" in a discussion
+// queues a turn for every member and counts none; the message's discussion turns
+// fold into them.
+func TestTheOwnersAllInADiscussionCountsNothing(t *testing.T) {
+	e := newEnv(t)
+	alpha, bravo, charlie := e.seatNamed("alpha"), e.seatNamed("bravo"), e.seatNamed("charlie")
+	room := e.room(alpha, bravo, charlie)
+	e.discuss(room, 30)
+	e.personSay(room, "@all status please")
+	d := e.detail(room)
+	if got := d.Room.Discussion.TurnsUsed; got != 0 {
+		t.Errorf("the owner's @all in a discussion counted %d turns, want 0", got)
+	}
+	if n := e.plainDiscussionTurns(room); n != 0 {
+		t.Errorf("@all left %d plain discussion turns, want 0", n)
+	}
+	for _, s := range []string{alpha, bravo, charlie} {
+		if _, ok := queuedTurn(d, s); !ok {
+			t.Errorf("@%s has no turn from @all", s)
+		}
+	}
+}

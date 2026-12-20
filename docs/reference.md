@@ -2,7 +2,7 @@
 
 What the server serves, what it accepts and how each part behaves. Deployment (shapes, TLS, services, backups, upgrades) is in [deployment.md](deployment.md). The trust model is in [SECURITY.md](../SECURITY.md).
 
-The wire contract is the `cockpitapi` package of [ops-kit](https://github.com/hive-controls/ops-kit), version 1.8, at the version `go.mod` pins. This server offers all three capabilities 1.8 adds: `rooms.all`, `rooms.alias` and `rooms.discussion`. Its doc comments are the rules for every request and answer; this server imports its types and limits and keeps no copy. Each lane's package comment in `internal/` is the detailed specification of that lane.
+The wire contract is the `cockpitapi` package of [ops-kit](https://github.com/hive-controls/ops-kit), version 1.8, at the version `go.mod` pins. This server offers all three capabilities 1.8 adds: `rooms.all`, `rooms.alias` and `rooms.discussion`. The web app has no controls for discussions yet. Its doc comments are the rules for every request and answer; this server imports its types and limits and keeps no copy. Each lane's package comment in `internal/` is the detailed specification of that lane.
 
 ## Commands
 
