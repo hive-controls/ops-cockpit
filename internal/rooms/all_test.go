@@ -92,6 +92,26 @@ func TestTheOwnersAllWakesEveryMemberThatCanAnswer(t *testing.T) {
 	}
 }
 
+// TestTheAllLineNamesTheWordTheOwnerTyped: the one system line says "@here" when
+// the owner wrote @here, and "@all" when the text has @all, alone or with @here.
+func TestTheAllLineNamesTheWordTheOwnerTyped(t *testing.T) {
+	e := newEnv(t)
+	a, b := e.seatNamed("alpha"), e.seatNamed("beta")
+	for _, c := range []struct{ text, prefix string }{
+		{"@here please report", "@here from the owner: waking 2 seats"},
+		{"@all please report", "@all from the owner: waking 2 seats"},
+		{"@here and @all please report", "@all from the owner: waking 2 seats"},
+		{"@all and @here please report", "@all from the owner: waking 2 seats"},
+	} {
+		room := e.room(a, b)
+		lines := len(e.systemBodies(room))
+		e.say(room, c.text)
+		if sys := e.systemBodies(room)[lines:]; len(sys) != 1 || !strings.HasPrefix(sys[0], c.prefix) {
+			t.Errorf("%q wrote %q, want one line starting %q", c.text, sys, c.prefix)
+		}
+	}
+}
+
 // TestTheOwnersAllIsNotBoundByMentionsOrPausedRooms: RoomMaxMentions does not
 // apply (RoomMaxMembers bounds it), a paused room starts nothing and writes no
 // line, and the message's other mentions add only the lines they make today.

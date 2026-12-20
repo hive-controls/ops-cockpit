@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -96,7 +97,14 @@ func logRequests(next http.Handler, log *slog.Logger) http.Handler {
 		if info.quiet && status >= 200 && status <= 299 {
 			level = slog.LevelDebug
 		}
-		log.LogAttrs(r.Context(), level, "request",
+		// A 5xx to a client that had already gone away (its request context was cancelled) is not the server's
+		// failure: the line says so and is written at debug, so a restart that drops open browser requests
+		// leaves no server-error lines at the default level.
+		gone := status >= 500 && errors.Is(r.Context().Err(), context.Canceled)
+		if gone {
+			level = slog.LevelDebug
+		}
+		attrs := []slog.Attr{
 			slog.String("method", r.Method),
 			slog.String("path", r.URL.Path),
 			slog.Int("status", status),
@@ -104,7 +112,11 @@ func logRequests(next http.Handler, log *slog.Logger) http.Handler {
 			slog.Int64("duration_ms", time.Since(start).Milliseconds()),
 			slog.String("principal", principal),
 			slog.String("remote", r.RemoteAddr),
-		)
+		}
+		if gone {
+			attrs = append(attrs, slog.Bool("client_gone", true))
+		}
+		log.LogAttrs(r.Context(), level, "request", attrs...)
 	})
 }
 

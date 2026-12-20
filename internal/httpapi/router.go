@@ -119,6 +119,12 @@ func (rt *Router) authorize(tier auth.Tier, h http.Handler) http.Handler {
 			}
 			WriteError(w, http.StatusForbidden, "forbidden", hint)
 			return
+		case ClientGone(r, err):
+			// The client left while its credential was being looked up: nothing failed. The answer goes nowhere; it
+			// is the one 503 a busy or ended request gets (WriteDatabaseError), and the log says why at debug.
+			rt.log.Debug("credential verification: the request ended before the lookup answered; answered 503", "path", r.URL.Path, "err", err)
+			WriteBusy(w)
+			return
 		default:
 			rt.log.Error("credential verification failed", "path", r.URL.Path, "err", err)
 			WriteError(w, http.StatusInternalServerError, "internal server error", "")

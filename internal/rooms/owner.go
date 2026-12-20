@@ -449,7 +449,7 @@ func applySend(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects, in *
 		// Every member @all reaches has its turn from it; the other mentions make the
 		// lines they make without it.
 		plan.Targets = slices.DeleteFunc(plan.Targets, func(h string) bool { return slices.Contains(all.reach, h) })
-		if err := wakeAll(ctx, tx, now, fx, room.ID, all, resp.Seq); err != nil {
+		if err := wakeAll(ctx, tx, now, fx, room.ID, all, plan.AllWord, resp.Seq); err != nil {
 			return err
 		}
 	}
@@ -510,8 +510,9 @@ func planAll(ctx context.Context, tx *sql.Tx, room roomRow) (allPlan, error) {
 
 // wakeAll queues the turns of the owner's "@all" (as the owner's mentions: no
 // budget, a queued turn folds the mention in) and writes the one line that counts
-// them and names the members with no session, instead of a line per turn.
-func wakeAll(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects, room string, all allPlan, seq int) error {
+// them and names the members with no session, instead of a line per turn. The line
+// names the word the owner typed (word: "all", or "here" when "@all" is not in the text).
+func wakeAll(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects, room string, all allPlan, word string, seq int) error {
 	if all.paused {
 		return nil
 	}
@@ -529,7 +530,7 @@ func wakeAll(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects, room s
 			folded++
 		}
 	}
-	line := fmt.Sprintf("@all from the owner: waking %d %s", woken, plural(woken, "seat", "seats"))
+	line := fmt.Sprintf("@%s from the owner: waking %d %s", word, woken, plural(woken, "seat", "seats"))
 	if folded > 0 {
 		line += fmt.Sprintf("; %d already had a turn waiting", folded)
 	}

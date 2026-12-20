@@ -145,12 +145,14 @@ func findByClientID(ctx context.Context, q queryer, room, id string) (msgRow, bo
 // seats other than the author, in order, and Unknown the names that are no seat
 // of the room (said in the reply's notes, never stored). All is true when the text
 // mentions cockpitapi.AllMention or HereMention (contract 1.8, rooms.all), which
-// are neither stored nor unknown. AliasOf maps an unknown name that is a seat's
+// are neither stored nor unknown; AllWord is the word the text used (AllMention
+// when it has both, else HereMention). AliasOf maps an unknown name that is a seat's
 // alias to that seat's handle (contract 1.8, rooms.alias), for the first
 // maxUnknownNotes unknown names (the ones a note is written for).
 type mentionPlan struct {
 	Stored, Targets, Unknown []string
 	All                      bool
+	AllWord                  string
 	AliasOf                  map[string]string
 }
 
@@ -198,6 +200,9 @@ func planMentions(ctx context.Context, q queryer, room, author, text string) (me
 			p.Stored = append(p.Stored, h)
 		case h == cockpitapi.AllMention || h == cockpitapi.HereMention:
 			p.All = true
+			if p.AllWord != cockpitapi.AllMention {
+				p.AllWord = h
+			}
 		case members[h]:
 			p.Stored = append(p.Stored, h)
 			p.Targets = append(p.Targets, h)
