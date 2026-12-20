@@ -458,6 +458,21 @@
   .invite-list { display: flex; flex-direction: column; gap: var(--space-2); margin-block: var(--space-2) var(--space-3); }
   .invite-item { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-2) var(--space-3); border: 1px solid var(--border-control); border-radius: var(--radius-control); overflow-wrap: anywhere; }
   .invite-item--daemon { border-left: 4px solid var(--state-inert); }
+
+  /* Discussions, shown names and @all (contract 1.8) */
+  .discussion { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-4); padding: var(--space-2) var(--space-3); border: 1px solid var(--border-control); border-radius: var(--radius-control); background: var(--surface-elevated); min-width: 0; }
+  .discussion--on { border-left: 4px solid var(--state-armed); background: var(--surface-subtle); }
+  .discussion__text { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; max-width: var(--measure-text); overflow-wrap: anywhere; }
+  .discussion__head { font-weight: 600; }
+  .discussion__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+  .discussion .owner-failure { flex: 1 0 100%; }
+  .room-row__discussion { font-size: 0.8125rem; font-weight: 600; overflow-wrap: anywhere; }
+  .seat__names { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); min-width: 0; }
+  .seat__shown, .msg__shown { font-weight: 700; overflow-wrap: anywhere; }
+  .seat__names .seat__handle, .msg__shown + .msg__handle { font-weight: 400; color: var(--text-secondary); }
+  .seat__alias-form .field input { width: 14rem; max-width: 100%; }
+  .seat__alias-form .field__error { flex: 1 0 100%; order: 3; }
+  .owner-failure__hint { font-weight: 400; overflow-wrap: anywhere; }
   .invite-item__daemon { font-weight: 700; display: flex; gap: var(--space-1); align-items: center; }
   .invite-item__task { border-left: 3px solid var(--border-control); padding-left: var(--space-2); }
   .start-line { width: 100%; font-family: var(--font-mono); font-size: 0.9em; resize: none; }

@@ -16,7 +16,7 @@ import type { Item } from "./items";
 import { authorOf } from "./items";
 import { mentionSpans } from "./mentions";
 import { ownerCommand, takeTurnBlock, turnLine } from "./model";
-import { CopyAsCommand, OwnerFailure, PendingButton, useOwnerAction, useOwnerEnabled } from "./owner";
+import { CopyAsCommand, OwnerFailure, PendingButton, useOwnerAction, useOwnerEnabled, useRoomFeatures } from "./owner";
 
 /** Long messages collapse at 40 lines or 2,000 characters, the text still in the page for find-in-page (UI spec 7). */
 export const COLLAPSE_LINES = 40;
@@ -122,7 +122,7 @@ function AskCard({ m, shared, from }: { m: RoomMessageRecord; shared: Shared; fr
   );
 }
 
-export const MessageView = memo(function MessageView({ m, header, open, shared, passed, forwardedIn }: { m: RoomMessageRecord; header: boolean; open: boolean; shared: Shared; passed?: RoomMessageRecord; forwardedIn?: number }) {
+export const MessageView = memo(function MessageView({ m, header, open, shared, passed, forwardedIn, shown }: { m: RoomMessageRecord; header: boolean; open: boolean; shared: Shared; passed?: RoomMessageRecord; forwardedIn?: number; /** The author's shown name (rooms.alias), said before its handle. */ shown?: string }) {
   const fromOwner = authorOf(m) === OwnerMention;
   // A message can only point back: `#118` links when 118 is an earlier message of the room.
   const exists = useCallback((seq: number) => seq > 0 && seq < m.seq, [m.seq]);
@@ -136,7 +136,15 @@ export const MessageView = memo(function MessageView({ m, header, open, shared, 
       {header ? (
         <header className="msg__head">
           <span className="msg__author">
-            {fromOwner ? <span>You (owner)</span> : <OperatorText value={m.author || "unknown"} max={40} className="msg__handle" />}
+            {fromOwner ? (
+              <span>You (owner)</span>
+            ) : shown ? (
+              <>
+                <OperatorText value={shown} max={40} className="msg__shown" /> <OperatorText value={`@${m.author ?? ""}`} max={41} className="msg__handle" />
+              </>
+            ) : (
+              <OperatorText value={m.author || "unknown"} max={40} className="msg__handle" />
+            )}
             {m.model ? <OperatorText value={m.model} max={40} className="msg__model" /> : null}
           </span>
           {toYou ? <span className="tag">to you</span> : null}
@@ -271,6 +279,8 @@ export function TranscriptItems({
   turnOf: (id: number) => RoomTurn | undefined;
   waitingTurns: ReadonlySet<number>;
 }) {
+  const { alias: aliases } = useRoomFeatures();
+  const shownOf = (m: RoomMessageRecord): string | undefined => (aliases && m.author ? members.get(m.author.toLowerCase())?.alias?.trim() || undefined : undefined);
   // A forwarded ask shows the words it passes on, when that message is loaded.
   const bySeq = useMemo(() => new Map(items.flatMap((it) => (it.kind === "message" ? [[it.m.seq, it.m] as const] : []))), [items]);
   // An ask whose forward waits on the owner is answered there: it points to it instead of waiting twice.
@@ -300,7 +310,7 @@ export function TranscriptItems({
           case "message":
             return (
               <li key={it.key} className="transcript__item">
-                <MessageView m={it.m} header={it.header} open={waitingAsks ? waitingAsks.has(it.m.seq) : it.m.ask === AskOpen} shared={shared} passed={it.m.forward ? bySeq.get(it.m.forward) : undefined} forwardedIn={forwardedIn.get(it.m.seq)} />
+                <MessageView m={it.m} header={it.header} open={waitingAsks ? waitingAsks.has(it.m.seq) : it.m.ask === AskOpen} shared={shared} passed={it.m.forward ? bySeq.get(it.m.forward) : undefined} forwardedIn={forwardedIn.get(it.m.seq)} shown={shownOf(it.m)} />
               </li>
             );
           case "turn": {

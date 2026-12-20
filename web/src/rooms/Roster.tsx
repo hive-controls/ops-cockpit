@@ -16,8 +16,9 @@ import { parseTime } from "../lib/time";
 import { useCopy } from "../components/CopyButton";
 import { Dialog } from "../components/Dialog";
 import { AddSeatDialog, DeleteSeatDialog, InviteDialog } from "./dialogs";
-import { ownerCommand, readCommand, seatStateView, sortSeats, startLine, startStateWords, stateDetailWords, takeTurnBlock } from "./model";
-import { CopyAsCommand, OwnerFailure, PendingButton, TwoStepButton, useInvitesEnabled, useOwnerAction, useOwnerEnabled } from "./owner";
+import { isHandle } from "./mentions";
+import { ownerCommand, readCommand, seatName, seatStateView, sortSeats, startLine, startStateWords, stateDetailWords, takeTurnBlock } from "./model";
+import { CopyAsCommand, OwnerFailure, PendingButton, TwoStepButton, useInvitesEnabled, useOwnerAction, useOwnerEnabled, useRoomFeatures } from "./owner";
 
 /** "14:30" in the reader's locale, from the server's UTC stamp. */
 function ClockOf({ iso }: { iso: string }) {
@@ -26,9 +27,53 @@ function ClockOf({ iso }: { iso: string }) {
   return <time dateTime={iso}>{new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(t)}</time>;
 }
 
+/**
+ * The owner sets or clears the name others see for a seat (contract 1.8, set_alias). The handle never changes and stays
+ * the only name that wakes the seat. The name must have a handle's form; the server judges the rest (a reserved name is
+ * 400, one that passes for another seat's handle or is taken is 409) and its words are shown as they come.
+ */
+function ShownName({ seat }: { seat: SeatInfo }) {
+  const id = useId();
+  const current = seat.alias?.trim() ?? "";
+  const [value, setValue] = useState(current);
+  const set = useOwnerAction(ownerActions.setAlias, { done: (_r, v) => (v.alias ? `@${seat.handle} is shown as ${v.alias}.` : `@${seat.handle} is shown by its handle.`) });
+  const typed = value.trim();
+  const valid = typed === "" || isHandle(typed);
+  const save = (alias: string) => set.mutate({ seat: seat.handle, alias }, { onSuccess: () => setValue(alias) });
+  return (
+    <form
+      className="seat__action seat__alias-form"
+      aria-label={`Shown name of @${seat.handle}`}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (valid && typed !== current) save(typed);
+      }}
+    >
+      <div className="field field--inline">
+        <label htmlFor={id}>Shown name</label>
+        <input id={id} type="text" value={value} autoComplete="off" autoCapitalize="off" spellCheck={false} maxLength={40} aria-invalid={!valid || undefined} aria-describedby={`${id}-hint`} onChange={(e) => setValue(e.target.value)} />
+      </div>
+      <button type="submit" className="btn" disabled={!valid || typed === current || set.isPending} aria-busy={set.isPending || undefined}>
+        {set.isPending ? "Pending…" : "Save name"}
+      </button>
+      {current ? (
+        <PendingButton pending={set.isPending} onClick={() => save("")}>
+          Clear name
+        </PendingButton>
+      ) : null}
+      <CopyAsCommand compact command={ownerCommand.setAlias(seat.handle, valid && typed ? typed : undefined)} />
+      <p id={`${id}-hint`} className={valid ? "muted" : "field__error"}>
+        {valid ? `Others see it next to @${seat.handle}. Only @${seat.handle} wakes the seat.` : "Use 2 to 40 lower-case letters, digits and dashes, starting with a letter or digit."}
+      </p>
+      <OwnerFailure error={set.error} conflict="That name cannot be used for this seat. Nothing was changed." />
+    </form>
+  );
+}
+
 function SeatManage({ seat, roomId, closed, paused, lead }: { seat: SeatInfo; roomId: string; closed: boolean; paused: boolean; lead: boolean }) {
   const [deleting, setDeleting] = useState(false);
   const invites = useInvitesEnabled();
+  const features = useRoomFeatures();
   const makeLead = useOwnerAction(ownerActions.setLead, { done: () => `@${seat.handle} leads the room now.` });
   const force = useOwnerAction(ownerActions.forceTurn, { done: () => `Asked @${seat.handle} to take a turn.` });
   const mute = useOwnerAction(ownerActions.mute, { done: (_r, v) => (v.on ? `@${seat.handle} muted.` : `@${seat.handle} unmuted.`) });
@@ -82,6 +127,7 @@ function SeatManage({ seat, roomId, closed, paused, lead }: { seat: SeatInfo; ro
         <span className="muted">{working ? "Not while it has a turn running." : "Removes it from every room. Its messages stay."}</span>
         <CopyAsCommand compact command={ownerCommand.deleteSeat(seat.handle)} />
       </div>
+      {features.alias ? <ShownName key={seat.alias ?? ""} seat={seat} /> : null}
       {deleting ? (
         <DeleteSeatDialog
           seat={seat.handle}
@@ -95,6 +141,8 @@ function SeatManage({ seat, roomId, closed, paused, lead }: { seat: SeatInfo; ro
 
 function SeatRow({ seat, roomId, closed, paused, lead }: { seat: SeatInfo; roomId: string; closed: boolean; paused: boolean; lead: boolean }) {
   const owner = useOwnerEnabled();
+  const { alias: aliases } = useRoomFeatures();
+  const name = seatName(seat, aliases);
   const [manage, setManage] = useState(false);
   const panel = useId();
   const st = seatStateView(seat);
@@ -103,7 +151,13 @@ function SeatRow({ seat, roomId, closed, paused, lead }: { seat: SeatInfo; roomI
   return (
     <li className="seat" data-seat={seat.handle} data-seat-state={st.kind}>
       <div className="seat__top">
-        <OperatorText value={`@${seat.handle}`} max={40} className="seat__handle" />
+        {name.shown ? (
+          <span className="seat__names">
+            <OperatorText value={name.shown} max={40} className="seat__shown" /> <OperatorText value={name.handle} max={41} className="seat__handle" />
+          </span>
+        ) : (
+          <OperatorText value={`@${seat.handle}`} max={40} className="seat__handle" />
+        )}
         {lead ? <span className="tag">lead</span> : null}
         {st.kind === "not-reported" ? <EvidenceChip kind="not-reported" title={st.meaning}>State not reported</EvidenceChip> : <Chip tone={st.tone} glyph={st.glyph} title={st.meaning}>{st.kind === "unrecognised" ? `Unrecognised state: ${st.raw ?? ""}` : st.word}</Chip>}
       </div>
@@ -115,7 +169,7 @@ function SeatRow({ seat, roomId, closed, paused, lead }: { seat: SeatInfo; roomI
             <OperatorText value={where} max={60} />
           </>
         ) : null}
-        {seat.alias ? (
+        {seat.alias && !aliases ? (
           <>
             {" · alias "}
             <OperatorText value={seat.alias} max={30} />
@@ -146,6 +200,11 @@ function SeatRow({ seat, roomId, closed, paused, lead }: { seat: SeatInfo; roomI
         </p>
       ) : null}
       {detail ? <p className="seat__meta">{detail}</p> : null}
+      {name.shown ? (
+        <p className="seat__meta muted">
+          Shown as <OperatorText value={name.shown} max={40} />; mention it as <OperatorText value={name.handle} max={41} />.
+        </p>
+      ) : null}
       {owner ? (
         <>
           <button type="button" className="btn btn--quiet seat__toggle" aria-expanded={manage} aria-controls={panel} onClick={() => setManage((m) => !m)}>

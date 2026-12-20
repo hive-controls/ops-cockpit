@@ -3,9 +3,12 @@
 // any difference in status, fields or states, so a difference is a bug here. That script covers the GETs, every owner
 // action, a seat's `take`, `post` and `request`, a t3 seat's relay (`claim`, `done`), and invites (a seat's `invites` and
 // `accept`, a daemon start handed out in a claim and its `started` result). What the script does not reach
-// (the daemon's 45 s silence, a running turn that expires, poll seats reading) is not modelled here. All names are invented.
+// (the daemon's 45 s silence, a running turn that expires, poll seats reading) is not modelled here. Contract 1.8 is here
+// only as far as the screens' tests need it, each part behind its flag (off in the scenario): shown names (set_alias and the
+// seats' alias) and a room's discussion (discuss, its start/change/end lines, the end derived on read, pause and close
+// ending it, a browser send moving the away time). It queues no discussion turns and has no @all. All names are invented.
 import { createHash } from "node:crypto";
-import type { InviteSpec, RoomDetailResponse, RoomInvite, RoomMessageRecord, RoomMessagesResponse, RoomOwnerRequest, RoomOwnerResponse, RoomPrompt, RoomRequestSummary, RoomSummary, RoomTurn, SeatInfo } from "../src/generated/cockpitapi";
+import type { InviteSpec, RoomDetailResponse, RoomDiscussion, RoomInvite, RoomMessageRecord, RoomMessagesResponse, RoomOwnerRequest, RoomOwnerResponse, RoomPrompt, RoomRequestSummary, RoomSummary, RoomTurn, SeatInfo } from "../src/generated/cockpitapi";
 import { parseMentions } from "../src/rooms/mentions";
 import { FIXTURE_MARKER, NOW, ago, minutes } from "./fixtures";
 
@@ -30,6 +33,16 @@ export interface FakeSeat {
   session_id?: string;
   /** The seat's machine claims (a t3 seat) or the seat reads and waits (a poll seat): a waking seat then has no detail. */
   alive?: boolean;
+  /** The name others see (contract 1.8), sent only when the fake offers shown names. */
+  alias?: string;
+}
+
+/** A room's latest discussion (contract 1.8), as the server stores it: epoch ms, and the stored end reason. */
+export interface FakeDiscussion {
+  until: number;
+  away: number;
+  turns: number;
+  ended?: string;
 }
 
 export interface FakeRoom {
@@ -56,6 +69,7 @@ export interface FakeRoom {
   lead?: string;
   /** What a seat said it is doing in this room (a post's `doing`): the server keeps it per room. */
   doing: Map<string, { doing: string; at: string }>;
+  discussion?: FakeDiscussion;
 }
 
 export interface Reply {
@@ -121,6 +135,9 @@ export class FakeRooms {
   /** A contract 1.7 server (rooms.invites): invites, the lead, seat turns up to 30. Off, the fake is a 1.6 server. */
   invitesOffered = false;
   invites: FakeInvite[] = [];
+  /** Contract 1.8: shown names (rooms.alias) and timed discussions (rooms.discussion). Off, the fake is a 1.7 server. */
+  aliasOffered = false;
+  discussionOffered = false;
   /** The machines whose daemon allows starts, with the repos it lists (the latest claim's start_sessions and repos). */
   startMachines = new Map<string, string[]>();
   private nextInvite = 1;
@@ -272,13 +289,42 @@ export class FakeRooms {
     const mine = r.turns.filter((t) => t.seat === handle);
     const latest = mine[mine.length - 1];
     const state = r.muted.has(handle) ? "muted" : mine.some((t) => t.status === "running") ? "working" : mine.some((t) => t.status === "queued") ? "waking" : latest?.status === "failed" && !r.dismissedTurns.has(latest.id) ? "unreachable" : s.hasSession === false ? "empty" : "idle";
-    return { handle, ...(s.model ? { model: s.model } : {}), ...(s.runtime ? { runtime: s.runtime } : {}), ...(s.repo ? { repo: s.repo } : {}), ...(s.machine_id ? { machine_id: s.machine_id } : {}), ...(s.wake_kind ? { wake_kind: s.wake_kind } : {}), state, ...(state === "waking" && (s.state_detail ?? (s.alive ? "" : s.wake_kind === "t3" ? "daemon not answering" : "not checking")) ? { state_detail: s.state_detail ?? (s.wake_kind === "t3" ? "daemon not answering" : "not checking") } : {}), ...(r.doing.get(handle) ? { doing: r.doing.get(handle)!.doing, doing_at: r.doing.get(handle)!.at } : s.doing ? { doing: s.doing, doing_at: s.doing_at ?? ago(minutes(3)) } : {}), ...(s.busy_until ? { busy_until: s.busy_until } : {}) };
+    return { handle, ...this.aliasOf(s), ...(s.model ? { model: s.model } : {}), ...(s.runtime ? { runtime: s.runtime } : {}), ...(s.repo ? { repo: s.repo } : {}), ...(s.machine_id ? { machine_id: s.machine_id } : {}), ...(s.wake_kind ? { wake_kind: s.wake_kind } : {}), state, ...(state === "waking" && (s.state_detail ?? (s.alive ? "" : s.wake_kind === "t3" ? "daemon not answering" : "not checking")) ? { state_detail: s.state_detail ?? (s.wake_kind === "t3" ? "daemon not answering" : "not checking") } : {}), ...(r.doing.get(handle) ? { doing: r.doing.get(handle)!.doing, doing_at: r.doing.get(handle)!.at } : s.doing ? { doing: s.doing, doing_at: s.doing_at ?? ago(minutes(3)) } : {}), ...(s.busy_until ? { busy_until: s.busy_until } : {}) };
   }
 
   /** A seat as a list of members shows it: who and where it runs, no state. */
   private plainSeat(handle: string): SeatInfo {
     const s = this.seats.get(handle) ?? { handle };
-    return { handle, ...(s.model ? { model: s.model } : {}), ...(s.repo ? { repo: s.repo } : {}), ...(s.machine_id ? { machine_id: s.machine_id } : {}), ...(s.runtime ? { runtime: s.runtime } : {}) };
+    return { handle, ...this.aliasOf(s), ...(s.model ? { model: s.model } : {}), ...(s.repo ? { repo: s.repo } : {}), ...(s.machine_id ? { machine_id: s.machine_id } : {}), ...(s.runtime ? { runtime: s.runtime } : {}) };
+  }
+
+  private aliasOf(s: Pick<FakeSeat, "alias">): Pick<SeatInfo, "alias"> {
+    return s.alias ? { alias: s.alias } : {};
+  }
+
+  /** The room's discussion as the wire carries it: the end by time or absence is derived when it is read (discussionState). */
+  private discussionWire(r: FakeRoom): RoomDiscussion | undefined {
+    const d = r.discussion;
+    if (!this.discussionOffered || !d) return undefined;
+    const ended = d.ended ?? this.lapsed(d);
+    return { until: new Date(d.until).toISOString(), away_at: new Date(d.away).toISOString(), turns_used: d.turns, ...(ended ? { ended_reason: ended } : {}) };
+  }
+
+  /** Why a discussion with no stored end has ended by now, or undefined while it is on: the earlier of the two, the time at the same instant. */
+  private lapsed(d: FakeDiscussion): string | undefined {
+    const now = Date.now();
+    if (now >= d.until && d.until <= d.away) return "time";
+    if (now >= d.away) return "away";
+    return undefined;
+  }
+
+  /** Stores an end and writes its line (none for close), as endDiscussion does. */
+  private endDiscussion(r: FakeRoom, reason: string): void {
+    const d = r.discussion;
+    if (!d || d.ended || this.lapsed(d)) return;
+    d.ended = reason;
+    const why: Record<string, string> = { off: "the owner turned it off", paused: "the room was paused" };
+    if (why[reason]) this.say(r.id, "", `Discussion ended: ${why[reason]}. Seat turns left of the budget: ${Math.max(0, r.budget - r.used)} of ${r.budget}.`, { kind: "system", author: undefined, agoMs: 0 });
   }
 
   summary(r: FakeRoom): RoomSummary {
@@ -292,7 +338,7 @@ export class FakeRooms {
     const reason = first
       ? (first.kind === "ask" ? `@${first.seat} asked you (#${first.seq})` : first.kind === "failed" ? `@${first.seat}'s turn failed${failed?.reason ? `: ${failed.reason.slice(0, 80)}` : ""}` : `the turn budget is spent for @${first.seat}`) + (more > 0 ? ` and ${more} more` : "")
       : undefined;
-    return { id: r.id, name: r.name, ...(r.purpose ? { purpose: r.purpose } : {}), ...(this.omitState ? {} : { state, status: r.status }), ...(state === "waiting" && reason ? { waiting_reason: reason } : {}), ...(r.members.length > 0 ? { member_count: r.members.length } : {}), ...(r.members.length > 0 ? { members: r.members.map((h) => this.plainSeat(h)) } : {}), ...(r.lead ? { lead: r.lead } : {}) };
+    return { id: r.id, name: r.name, ...(r.purpose ? { purpose: r.purpose } : {}), ...(this.omitState ? {} : { state, status: r.status }), ...(state === "waiting" && reason ? { waiting_reason: reason } : {}), ...(r.members.length > 0 ? { member_count: r.members.length } : {}), ...(r.members.length > 0 ? { members: r.members.map((h) => this.plainSeat(h)) } : {}), ...(r.lead ? { lead: r.lead } : {}), ...(this.discussionWire(r) ? { discussion: this.discussionWire(r) } : {}) };
   }
 
   detail(r: FakeRoom): RoomDetailResponse {
@@ -718,7 +764,7 @@ export class FakeRooms {
   private owner(action: string, b: RoomOwnerRequest): Reply {
     const refused = this.refuse.get(action);
     if (refused) return refused;
-    const known = ["create", "add_member", "remove_member", "send", "force_turn", "pause", "close", "mute", "delete_seat", "set_budget", "dismiss", "confirm_request", "deny_request", ...(this.invitesOffered ? ["invite", "show_invite", "revoke_invite", "set_lead"] : [])];
+    const known = ["create", "add_member", "remove_member", "send", "force_turn", "pause", "close", "mute", "delete_seat", "set_budget", "dismiss", "confirm_request", "deny_request", ...(this.invitesOffered ? ["invite", "show_invite", "revoke_invite", "set_lead"] : []), ...(this.discussionOffered ? ["discuss"] : []), ...(this.aliasOffered ? ["set_alias"] : [])];
     if (!known.includes(action)) return err(404, "no such action");
     this.log.push(`ACTION ${action} ${JSON.stringify(b)}`);
     if (action === "create") {
@@ -735,6 +781,7 @@ export class FakeRooms {
       return { json: { room: id } satisfies RoomOwnerResponse };
     }
     if (action === "delete_seat") return this.deleteSeat(b.seat);
+    if (action === "set_alias") return this.setAlias(b);
     if (action === "show_invite" || action === "revoke_invite") return this.inviteAction(action, b.invite);
     if (action === "confirm_request" || action === "deny_request") return this.decide(action === "confirm_request", b);
     if (action === "dismiss" && (b.seq ? 1 : 0) + (b.turn_id ? 1 : 0) !== 1) return err(400, "send either seq (an ask) or turn_id (a failed turn), not both and not neither");
@@ -774,10 +821,12 @@ export class FakeRooms {
       case "pause":
         if ((b.on ? "paused" : "open") === r.status) break;
         r.status = b.on ? "paused" : "open";
+        if (b.on) this.endDiscussion(r, "paused");
         if (b.on) for (const t of r.turns) if (t.status === "queued") this.cancel(t, "the room is paused");
         break;
       case "close":
         if (r.status === "closed") break;
+        this.endDiscussion(r, "closed");
         r.status = "closed";
         for (const i of this.roomInvites(r.id)) i.status = "revoked";
         for (const t of r.turns) {
@@ -848,6 +897,30 @@ export class FakeRooms {
         this.changed(r.id);
         return { json: { room: r.id, invites: made.map((i) => publicInvite(i, true)) } satisfies RoomOwnerResponse };
       }
+      case "discuss": {
+        if (b.minutes === undefined) return err(400, "minutes is required");
+        if (!Number.isInteger(b.minutes) || b.minutes < 0 || b.minutes > 120) return err(400, "minutes must be 0 to 120");
+        const d = r.discussion;
+        const on = !!d && !d.ended && !this.lapsed(d);
+        if (d && !d.ended && this.lapsed(d)) d.ended = this.lapsed(d); // the lazy end is stored first, by every write
+        if (b.minutes === 0) {
+          if (on) this.endDiscussion(r, "off");
+          break;
+        }
+        if (r.status === "paused") return { status: 409, json: { error: "the room is paused", hint: "resume it first" } };
+        const now = Date.now();
+        const until = now + minutes(b.minutes);
+        if (on && d) {
+          const longer = until >= d.until;
+          d.until = until;
+          d.away = Math.max(d.away, now + minutes(15));
+          this.say(r.id, "", `Discussion ${longer ? "extended" : "shortened"}: it now ends at ${new Date(until).toISOString()} (${d.turns} of 60 turns used).`, { kind: "system", author: undefined, agoMs: 0 });
+        } else {
+          r.discussion = { until, away: now + minutes(15), turns: 0 };
+          this.say(r.id, "", `Discussion on until ${new Date(until).toISOString()}: every message reaches every seat, and a seat replies only when it adds something new. It ends then, at 60 turns, or after 15 minutes without a word from the owner in the browser.`, { kind: "system", author: undefined, agoMs: 0 });
+        }
+        break;
+      }
       case "send": {
         if (!b.id) return err(400, "id is required: 1 to 128 of A-Z a-z 0-9 . _ : @ + ~ -");
         if (!b.text) return err(400, "text is required");
@@ -864,6 +937,8 @@ export class FakeRooms {
         this.sent.set(`${r.id}\u0000${b.id}`, { text: b.text, seq: m.seq });
         r.used = 0;
         r.budgetBlocked = undefined;
+        // A word from the person in the browser moves the away time to 15 minutes after it, never earlier.
+        if (r.discussion && !r.discussion.ended && !this.lapsed(r.discussion)) r.discussion.away = Math.max(r.discussion.away, Date.now() + minutes(15));
         this.startTurns(r, true, m.seq, [...new Set([...(m.mentions ?? []), ...askers.filter(Boolean)])]);
         this.changed(r.id);
         return { json: { room: r.id, seq: m.seq } };
@@ -871,6 +946,31 @@ export class FakeRooms {
     }
     this.changed(r.id);
     return { json: { room: r.id } };
+  }
+
+  /** set_alias (alias.go): the handle rule, a reserved name (400), another seat's handle or shown name (409); a line in each open room. */
+  private setAlias(b: RoomOwnerRequest): Reply {
+    if (!b.seat) return err(400, "seat is required");
+    const seat = this.seats.get(b.seat);
+    if (!seat) return err(404, "no such seat");
+    const alias = b.alias ?? "";
+    if (alias === (seat.alias ?? "")) return { json: {} };
+    if (alias) {
+      if (!/^[a-z0-9][a-z0-9-]{1,39}$/.test(alias) || alias.endsWith("-") || RESERVED.includes(alias)) return err(400, "alias must be 2 to 40 of a-z 0-9 - (starting with a letter or digit) and not a reserved word");
+      const reserved = RESERVED.find((x) => alias.startsWith(`${x}-`));
+      if (reserved) return err(400, `the alias ${alias} passes for the reserved name ${reserved}`, `choose a name that does not start with ${reserved}`);
+      const other = [...this.seats.keys()].filter((h) => h !== seat.handle && (alias === h || alias.startsWith(`${h}-`))).sort((x, y) => y.length - x.length)[0];
+      if (other) return err(409, `the alias ${alias} passes for @${other}`, `choose a name that does not start with ${other}`);
+      if ([...this.seats.values()].some((x) => x.handle !== seat.handle && x.alias === alias)) return err(409, `the name ${alias} is taken`, "choose another name");
+    }
+    seat.alias = alias || undefined;
+    const line = alias ? `@${seat.handle} is now shown as ${alias} (mention it as @${seat.handle})` : `@${seat.handle} is no longer shown by another name`;
+    for (const r of this.rooms.values()) {
+      if (r.status === "closed" || !r.members.includes(seat.handle)) continue;
+      this.say(r.id, "", line, { kind: "system", author: undefined, agoMs: 0 });
+      this.changed(r.id);
+    }
+    return { json: {} };
   }
 
   /** delete_seat: the seat and its memberships go; what waited on the owner for it is cleared (owner.go applyDeleteSeat). */

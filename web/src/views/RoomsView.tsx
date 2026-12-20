@@ -14,7 +14,7 @@ import { Glyph } from "../components/Icon";
 import { LoadingState } from "../components/states";
 import { NewRoomDialog } from "../rooms/dialogs";
 import { groupRooms, parseRoomsParams, roomHref, roomStateView, roomsHref } from "../rooms/model";
-import { InvitesContext, OwnerContext } from "../rooms/owner";
+import { InvitesContext, OwnerContext, RoomFeaturesContext, type RoomFeatures } from "../rooms/owner";
 import { useNodes } from "../api/nodes";
 import { RoomList } from "../rooms/RoomList";
 import { RoomBody, type RoomBodyHandle } from "../rooms/RoomPage";
@@ -48,7 +48,25 @@ function Placeholder() {
   );
 }
 
-export function RoomsView({ roomId, ownerOffered, invitesOffered = false, fleetOffered = false }: { roomId?: string; ownerOffered: boolean; invitesOffered?: boolean; fleetOffered?: boolean }) {
+export function RoomsView({
+  roomId,
+  ownerOffered,
+  invitesOffered = false,
+  allOffered = false,
+  aliasOffered = false,
+  discussionOffered = false,
+  fleetOffered = false,
+}: {
+  roomId?: string;
+  ownerOffered: boolean;
+  invitesOffered?: boolean;
+  /** Contract 1.8: the owner's @all, shown names and timed discussions (each off: the screen as before). */
+  allOffered?: boolean;
+  aliasOffered?: boolean;
+  discussionOffered?: boolean;
+  fleetOffered?: boolean;
+}) {
+  const features = useMemo<RoomFeatures>(() => ({ all: allOffered, alias: aliasOffered, discussion: discussionOffered }), [allOffered, aliasOffered, discussionOffered]);
   const search = useSearch();
   const view = useMemo(() => parseRoomsParams(search), [search]);
   const [, navigate] = useLocation();
@@ -109,6 +127,7 @@ export function RoomsView({ roomId, ownerOffered, invitesOffered = false, fleetO
   return (
     <OwnerContext.Provider value={ownerOffered}>
       <InvitesContext.Provider value={invitesOffered}>
+      <RoomFeaturesContext.Provider value={features}>
       <section className="view rooms" aria-label="Rooms" data-has-room={roomId ? "yes" : "no"} data-seats={seatsOpen ? "open" : "closed"}>
         {roomId ? (
           <nav className="rooms__tabs" aria-label="Rooms sections">
@@ -171,6 +190,7 @@ export function RoomsView({ roomId, ownerOffered, invitesOffered = false, fleetO
         </div>
         {newRoom ? <NewRoomDialog knownSeats={known} onClose={() => setNewRoom(false)} onCreated={(id) => { setNewRoom(false); navigate(roomHref(id)); }} /> : null}
       </section>
+      </RoomFeaturesContext.Provider>
       </InvitesContext.Provider>
     </OwnerContext.Provider>
   );
