@@ -2,7 +2,7 @@
 
 What the server serves, what it accepts and how each part behaves. Deployment (shapes, TLS, services, backups, upgrades) is in [deployment.md](deployment.md). The trust model is in [SECURITY.md](../SECURITY.md).
 
-The wire contract is the `cockpitapi` package of [ops-kit](https://github.com/hive-controls/ops-kit), version 1.8, at the version `go.mod` pins. This server offers all three capabilities 1.8 adds: `rooms.all`, `rooms.alias` and `rooms.discussion`. The web app has screens for all three and shows each only when `/v1/meta` lists it. Its doc comments are the rules for every request and answer; this server imports its types and limits and keeps no copy. Each lane's package comment in `internal/` is the detailed specification of that lane.
+The wire contract is the `cockpitapi` package of [ops-kit](https://github.com/hive-controls/ops-kit), version 1.9, at the version `go.mod` pins. This server offers all three capabilities 1.8 adds: `rooms.all`, `rooms.alias` and `rooms.discussion`. The web app has screens for all three and shows each only when `/v1/meta` lists it. It serves the `approvals` capability that 1.9 adds only when `--approvals` is on (off by default); the web app has no screen for it yet. Its doc comments are the rules for every request and answer; this server imports its types and limits and keeps no copy. Each lane's package comment in `internal/` is the detailed specification of that lane.
 
 ## Commands
 
@@ -32,6 +32,7 @@ Each setting comes from its flag, then its environment variable, then the defaul
 | `--session-idle-timeout` | `OPS_COCKPIT_SESSION_IDLE_TIMEOUT` | `30m` |
 | `--session-max-lifetime` | `OPS_COCKPIT_SESSION_MAX_LIFETIME` | `12h` |
 | `--retain-bus-days`, `--retain-memory-days`, `--retain-rooms-days` | `OPS_COCKPIT_RETAIN_BUS_DAYS`, `OPS_COCKPIT_RETAIN_MEMORY_DAYS`, `OPS_COCKPIT_RETAIN_ROOMS_DAYS` | `0` (off: kept for ever); else 7 to 3650 days ([deployment.md](deployment.md#retention)) |
+| `--approvals` | `OPS_COCKPIT_APPROVALS` | `false`; on, it needs `--public-origin` set explicitly ([Phone approval](#phone-approval)) |
 
 ### Secrets
 
@@ -66,7 +67,7 @@ A loopback-bound server answers only requests whose `Host` is a loopback address
 | machine token, per machine | machine | the read tier, plus every write a machine makes, as that machine only |
 | shared machine token (`OPS_COCKPIT_MACHINE_TOKEN`) | machine | the same, but as any machine it names |
 | admin token | admin | the machine tier for any machine, plus the room owner actions except daemon starts |
-| signed-in browser | person | every `GET`; the room owner actions, including daemon starts (with the server's `Origin`) |
+| signed-in browser | person | every `GET`; the room owner actions, including daemon starts, and the approval decisions (with the server's `Origin`) |
 
 `401` means a missing or invalid credential, `403` one of too low a tier, a machine token used for another machine, or a cookie write without the server's `Origin`. Every non-2xx answer is the contract's `ErrorBody` (`{"error", "hint"}`) and never echoes a credential.
 
@@ -90,6 +91,12 @@ A loopback-bound server answers only requests whose `Host` is a loopback address
 | `GET /v1/rooms`, `/listed`, `/requests`, `/{id}`, `/{id}/messages` | read | read rooms, requests and transcripts (never moves a seat's read cursor) |
 | `POST /v1/rooms/request/confirm` | machine | always `403`: a seat cannot approve its own request |
 | `POST /v1/rooms/owner/{action}` | admin or person | the owner's actions (`rooms.owner`, `rooms.invites`, `set_alias` of `rooms.alias`, and `discuss` of `rooms.discussion`); an unknown action is 404 |
+| `POST /v1/approvals` | machine | upload an approval request (`approvals`; only with `--approvals`) |
+| `GET /v1/approvals`, `GET /v1/approvals/{id}` | read | list and read approval requests |
+| `POST /v1/approvals/{id}/approve`, `/deny` | person only | a person's decision; every bearer token is `403` |
+| `POST /v1/approvals/{id}/status` | machine | the request's own machine reports what it did |
+| `POST /v1/approval-enrolments`, `GET /v1/approval-enrolments/{id}` | machine / read | a passkey enrolment intent, and reading it |
+| `POST /v1/approval-enrolments/{id}/complete` | person only | the new passkey and its proof |
 | `/` and other paths | none | the web app, when the binary was built with it; otherwise a page that says this build has no web UI |
 
 `/v1/meta` advertises only what is served. An API path that does not exist is `404` and is never answered by the web app.
@@ -159,6 +166,15 @@ Machines push curated memory entries; any machine, or a signed-in browser, searc
 
 [rooms-design.md](rooms-design.md) is the design and `internal/rooms`'s package comment the reference: seats, turns, the turn budget, owner actions, requests, invites and the room lead. Every holder of the read token can read every room: all machines of a fleet belong to one operator, and an unlisted room is only hidden from join requests.
 
+## Phone approval
+
+Contract 1.9 lets a person approve a guarded command on a phone with a passkey (ADR-0008 in ops-kit). This server carries the requests and the answers; it never checks a signature and never approves anything itself: the machine checks every answer. `internal/approvals`'s package comment is the reference.
+
+- **Off by default.** `--approvals` (or `OPS_COCKPIT_APPROVALS=true`) turns it on. Off, `/v1/meta` does not list `approvals` and every approvals path answers `404` like an unknown route. On, the server refuses to start unless `--public-origin` is set explicitly. Passkeys work only on an `https` origin or on `localhost`.
+- **Who may do what.** A machine uploads, reports status and starts an enrolment with its own per-machine token, for its own id only; the shared machine token is refused (`403`). The admin token may upload only for a machine id that has never held a per-machine token (a revoked one counts), and may not report status or enrol. Only a signed-in person, with the server's `Origin`, may approve, deny or complete an enrolment.
+- **Limits.** Per machine id and uploader (machine or admin, counted apart): at most 3 pending requests (one more is `409`) and 10 in a rolling hour (one more is `429` with `Retry-After`). Per machine: one open enrolment (`409`) and 5 in a rolling hour (`429`). A request lives at most 15 minutes and an enrolment 10, from the server's own arrival time, whatever the machine's clock says.
+- **Retention:** none. Requests and enrolments are never deleted.
+
 ## Request log
 
 The server writes one JSON line per request to standard error: method, path without its query string, status, size, duration, the kind of credential and the client address; never a header or a body. A relay claim (`POST /v1/rooms/relay/claim`, which every daemon sends every few seconds) that changed nothing is logged at debug level, which the server does not write: one that found nothing to do, or that only refreshed the machine's last claim time. A machine's first claim, a claim with a new `relay_started_at` (a daemon restart, or two daemons with one machine id), new start settings, a claim that hands out, fails or ends a turn or a start, and every error are logged at info. A request the client cancelled while it was being served (a browser that abandons it, or the server shutting down) is not an error: if its credential lookup was cut short it is answered 503, and any 5xx line for a request whose client had gone is written at debug level with `client_gone: true`.
@@ -194,7 +210,7 @@ The script fails, and does not skip, when the pinned kit has no suite, when the 
 
 ## Known gaps
 
-- No write quota per machine. Retention covers finished bus messages, memory entries and closed rooms; the transcripts of open rooms, ended turns and room requests are kept for ever. The web app does not show the retention state (the contract has no field for it; `ops-cockpit prune --dry-run` does). With rooms retention on, the server departs from the contract's "a closed room keeps its transcript" after the age: the room then reads as unknown (`404`).
+- No write quota per machine. Retention covers finished bus messages, memory entries and closed rooms; the transcripts of open rooms, ended turns, room requests, approval requests and enrolments are kept for ever. The web app does not show the retention state (the contract has no field for it; `ops-cockpit prune --dry-run` does). With rooms retention on, the server departs from the contract's "a closed room keeps its transcript" after the age: the room then reads as unknown (`404`).
 - TLS certificate reload without a restart.
 - `If-None-Match` with a list of ETags (only a single exact ETag revalidates).
-- The web app has no views yet for the armoury, the architecture and approvals.
+- The web app has no views yet for the armoury, the architecture and approvals (the server side of approvals is served when `--approvals` is on).

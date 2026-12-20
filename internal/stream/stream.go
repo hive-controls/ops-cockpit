@@ -158,6 +158,7 @@ var wakeTypes = []string{
 	cockpitapi.StreamEventFleetNodes,
 	cockpitapi.StreamEventBus,
 	cockpitapi.StreamEventRooms,
+	cockpitapi.StreamEventApprovals,
 }
 
 // errUnknownEventType is what an attempt to publish an undeclared event type

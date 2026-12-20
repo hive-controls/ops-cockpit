@@ -22,13 +22,20 @@ import (
 // behind one handler, over a fresh database.
 func wired(t *testing.T) (call func(method, path, bearer, body string) *httptest.ResponseRecorder, read, admin string) {
 	t.Helper()
+	return wiredWith(t, false)
+}
+
+// wiredWith is wired with the approvals setting given.
+func wiredWith(t *testing.T, approvals bool) (call func(method, path, bearer, body string) *httptest.ResponseRecorder, read, admin string) {
+	t.Helper()
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
 	dir := t.TempDir()
 	cfg := config.Config{Mode: cockpitapi.MetaModeFleet, DataDir: dir, Listen: "127.0.0.1:8740", PublicOrigin: "http://127.0.0.1:8740",
-		SessionIdleTimeout: config.DefaultSessionIdleTimeout, SessionMaxLifetime: config.DefaultSessionMaxLifetime}
+		SessionIdleTimeout: config.DefaultSessionIdleTimeout, SessionMaxLifetime: config.DefaultSessionMaxLifetime,
+		Approvals: approvals}
 	st := stream.New()
 	sess := session.New(cfg)
-	feats := features(st, sess)
+	feats := features(cfg, st, sess)
 	db, err := openStore(context.Background(), dir, feats, quiet, true)
 	if err != nil {
 		t.Fatal(err)
@@ -63,22 +70,63 @@ func wired(t *testing.T) (call func(method, path, bearer, body string) *httptest
 	}, read, admin
 }
 
-// TestMetaReportsContract18AndRooms: the server speaks contract 1.8 and advertises
-// exactly what it serves: rooms, rooms.alias, rooms.all, rooms.discussion,
-// rooms.invites and rooms.owner.
-func TestMetaReportsContract18AndRooms(t *testing.T) {
-	call, read, _ := wired(t)
-	w := call("GET", cockpitapi.RouteMeta, read, "")
-	var m cockpitapi.Meta
-	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &m) != nil {
-		t.Fatalf("%d %s", w.Code, w.Body.String())
+// TestMetaReportsContract19AndWhatIsServed: the server speaks contract 1.9 and
+// advertises exactly what it serves. By default that is what a 1.8 server
+// offered (approvals are off, so an upgrade changes nothing a server offers);
+// with the approvals setting on, "approvals" is added and nothing else.
+func TestMetaReportsContract19AndWhatIsServed(t *testing.T) {
+	base := "bus,fleet.nodes,memory,memory.search.fts,rooms,rooms.alias,rooms.all,rooms.discussion,rooms.invites,rooms.owner,stream.typed"
+	for _, c := range []struct {
+		approvals bool
+		want      string
+	}{
+		{false, base},
+		{true, "approvals," + base},
+	} {
+		call, read, _ := wiredWith(t, c.approvals)
+		w := call("GET", cockpitapi.RouteMeta, read, "")
+		var m cockpitapi.Meta
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &m) != nil {
+			t.Fatalf("%d %s", w.Code, w.Body.String())
+		}
+		if m.ContractVersion != "1.9" || cockpitapi.ContractVersion != "1.9" {
+			t.Fatalf("contract %q (module %q), want 1.9", m.ContractVersion, cockpitapi.ContractVersion)
+		}
+		if got := strings.Join(m.Capabilities, ","); got != c.want {
+			t.Fatalf("approvals %v: capabilities %q, want %q", c.approvals, got, c.want)
+		}
 	}
-	if m.ContractVersion != "1.8" || cockpitapi.ContractVersion != "1.8" {
-		t.Fatalf("contract %q (module %q), want 1.8", m.ContractVersion, cockpitapi.ContractVersion)
+}
+
+// TestApprovalRoutesAnswerAsUnknownRoutesWhenOff: with the setting off, every
+// approvals path answers exactly as a path no feature serves (404 in the error
+// shape, whatever the method); with it on, they are served.
+func TestApprovalRoutesAnswerAsUnknownRoutesWhenOff(t *testing.T) {
+	paths := []string{
+		cockpitapi.RouteApprovals,
+		cockpitapi.RouteApprovals + "/0123456789abcdef0123456789abcdef",
+		cockpitapi.RouteApprovals + "/0123456789abcdef0123456789abcdef" + cockpitapi.ApprovalsApproveSuffix,
+		cockpitapi.RouteApprovals + "/0123456789abcdef0123456789abcdef" + cockpitapi.ApprovalsDenySuffix,
+		cockpitapi.RouteApprovals + "/0123456789abcdef0123456789abcdef" + cockpitapi.ApprovalsStatusSuffix,
+		cockpitapi.RouteApprovalEnrolments,
+		cockpitapi.RouteApprovalEnrolments + "/0123456789abcdef0123456789abcdef",
+		cockpitapi.RouteApprovalEnrolments + "/0123456789abcdef0123456789abcdef" + cockpitapi.EnrolmentsCompleteSuffix,
 	}
-	want := "bus,fleet.nodes,memory,memory.search.fts,rooms,rooms.alias,rooms.all,rooms.discussion,rooms.invites,rooms.owner,stream.typed"
-	if got := strings.Join(m.Capabilities, ","); got != want {
-		t.Fatalf("capabilities %q, want %q", got, want)
+	off, read, admin := wiredWith(t, false)
+	unknown := off("GET", "/v1/no-such-route", read, "")
+	for _, p := range paths {
+		for _, m := range []string{"GET", "POST", "PUT", "DELETE"} {
+			for _, tok := range []string{read, admin} {
+				w := off(m, p, tok, "{}")
+				if w.Code != http.StatusNotFound || w.Body.String() != unknown.Body.String() {
+					t.Errorf("off: %s %s: %d %q, want the unknown route's %d %q", m, p, w.Code, w.Body.String(), unknown.Code, unknown.Body.String())
+				}
+			}
+		}
+	}
+	on, read, _ := wiredWith(t, true)
+	if w := on("GET", cockpitapi.RouteApprovals, read, ""); w.Code != http.StatusOK {
+		t.Errorf("on: GET %s: %d %s, want 200", cockpitapi.RouteApprovals, w.Code, w.Body.String())
 	}
 }
 

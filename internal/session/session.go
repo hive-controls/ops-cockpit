@@ -185,6 +185,19 @@ func (s *Service) LastContacts(ctx context.Context) (map[string]feature.Contact,
 
 var _ feature.Contacts = (*Service)(nil)
 
+// HoldsMachineToken implements feature.MachineTokens: whether any token
+// record names machineID, revoked or not. Records are never deleted, so an id
+// that was issued a token holds one for good. Before Open nothing is known,
+// and it says the id holds one (the careful answer).
+func (s *Service) HoldsMachineToken(ctx context.Context, machineID string) (bool, error) {
+	if s.db == nil {
+		return true, nil
+	}
+	return NewTokenStore(s.db).Holds(ctx, machineID)
+}
+
+var _ feature.MachineTokens = (*Service)(nil)
+
 // DeriveKey implements feature.Keys from the session key. Call it after Open.
 func (s *Service) DeriveKey(purpose string) []byte {
 	if s.sessions == nil {

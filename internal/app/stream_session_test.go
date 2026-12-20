@@ -43,7 +43,7 @@ func TestHumanSessionReachesTheStream(t *testing.T) {
 
 	st := stream.New()
 	sess := session.New(cfg)
-	feats := features(st, sess)
+	feats := features(cfg, st, sess)
 	db, err := openStore(context.Background(), dir, feats, quiet, true)
 	if err != nil {
 		t.Fatal(err)

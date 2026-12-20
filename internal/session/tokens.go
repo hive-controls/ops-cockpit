@@ -145,6 +145,18 @@ func scanToken(row interface{ Scan(...any) error }) (MachineToken, error) {
 	return rec, nil
 }
 
+// Holds reports whether any token record, revoked or not, is bound to exactly
+// machineID. SQLite compares TEXT with the BINARY collation, so the match is
+// byte for byte and case-sensitive.
+func (t *TokenStore) Holds(ctx context.Context, machineID string) (bool, error) {
+	var one int
+	err := t.db.QueryRowContext(ctx, "SELECT 1 FROM session_machine_tokens WHERE machine_id = ? LIMIT 1", machineID).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // Revoke revokes the token with the given id and returns its record.
 // Revoking a revoked token changes nothing and is not an error.
 func (t *TokenStore) Revoke(ctx context.Context, id string) (MachineToken, error) {

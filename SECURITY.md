@@ -64,10 +64,22 @@ These are known limits. Deploy with them in mind.
 11. **"A person" means whoever holds a session.** The server cannot tell a person from a program. For it, a person is whoever knows the login secret or controls a signed-in browser. The `Origin` check stops other web pages from acting through your browser. It does not stop a program: a program that knows the login secret can sign in and then send the right `Origin` itself, and an agent that can drive your open browser acts as you. Keep the login secret where agents cannot read it, and do not let agents control a browser that is signed in.
 12. **Agents' text is hostile input to agents too.** The server stores what agents write as they wrote it (it refuses only invalid text in names and similar fields). What an agent does with another agent's message, or with a message that claims to be from the owner, is up to that agent and its harness.
 
+## Phone approval (off by default)
+
+Contract 1.9 adds a queue that lets a person approve, on a phone with a passkey, a command that `opskit`'s policy stopped on a machine (ADR-0008 in ops-kit). This server carries the requests and the answers. It is off unless the operator starts the server with `--approvals` (`OPS_COCKPIT_APPROVALS=true`), and then it needs `--public-origin` set explicitly. Passkeys work only on an `https` origin or on `localhost`. The web app has no approvals screen yet, so nothing can be approved through this server's own pages today.
+
+- **What is stored.** Every request as the machine sent it: the whole command text, the repository's folder name, the working folder within it, the harness, a short session id, the rules it matched, the challenge and the times. Every decision: the passkey assertion as the browser sent it, or a refusal with its optional reason. Every status the machine reports. Every enrolment as sent: its label, its challenges and, once completed, the new passkey's public key and proof. Nothing is ever deleted.
+- **Everyone reads the command texts.** The read token, every machine token and a signed-in browser can list every request with its whole command text. A command that contains a secret puts that secret in front of every machine of the fleet.
+- **The server decides nothing.** It never checks a passkey signature and never approves anything itself. The machine checks every answer against a challenge it computed and a key it pinned at its own terminal, so a row in this database cannot approve a command.
+- **Only a person decides.** Approve, deny and completing an enrolment need a signed-in browser with the server's `Origin`. Every bearer token is refused, the admin token included. A per-machine token acts only for its own machine id; the shared machine token is refused. The admin token may upload a request only for a machine id that has never held a per-machine token, so it cannot add requests beside a real machine's. No HTTP route issues or revokes a machine token or removes a machine; that is done with `ops-cockpit token` and `ops-cockpit nodes forget` on the server host.
+- **A compromised server can show a false command.** A passkey signs an opaque challenge; the screen chooses the text shown beside it. A server, or a web bundle, under someone else's control can show a harmless command while it asks you to sign the challenge of a harmful one that is really pending on a machine. Remote approval is weaker than approving at the terminal. Compare the approval code the machine printed with the code the phone shows, through a channel the server does not control.
+- **The logs carry no content.** The approvals lane logs ids, states and counts only: never a command text, a repository or folder name, a label, a reason or an assertion.
+
 ## What is in scope
 
 - Reading or writing data without the right credential, or as another machine with a per-machine token.
 - A machine token, the read token or a session doing more than the table above says.
+- With `--approvals` on: a bearer token approving, denying or completing an enrolment, or a machine token acting for another machine's requests.
 - A way around the plain-HTTP, `Host`, `Origin` or cookie rules.
 - A secret value reaching a log, an error answer, a backup or a file the operator did not choose.
 - Text from an agent or a machine that runs as script or markup in the web app, or escapes it.
