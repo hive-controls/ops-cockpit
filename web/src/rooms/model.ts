@@ -3,12 +3,23 @@
 // message will start, and the commands shown beside the controls. Pure
 // functions; the components only render what they return.
 import {
+  AllMention,
+  DiscussionEndedAway,
+  DiscussionEndedClosed,
+  DiscussionEndedOff,
+  DiscussionEndedPaused,
+  DiscussionEndedTime,
+  DiscussionEndedTurns,
+  HereMention,
   PromptAsk,
   PromptBudget,
   PromptFailed,
   RoomMaxMentions,
   RoomMaxTextBytes,
   RoomMaxTurnBudget,
+  RoomDiscussionAwayMinutes,
+  RoomMaxDiscussionMinutes,
+  RoomMaxDiscussionTurns,
   StartFailed,
   StartStarted,
   StartStarting,
@@ -39,6 +50,7 @@ import {
   TurnSkipped,
   WakeKindPoll,
   OwnerMention,
+  type RoomDiscussion,
   type RoomPrompt,
   type RoomSummary,
   type RoomTurn,
@@ -311,41 +323,80 @@ export interface EffectInput {
   budget: number | undefined;
   used: number | undefined;
   paused: boolean;
+  /** The server offers the owner's `@all` (rooms.all). Off, `@all` is a name like any other, as before contract 1.8. */
+  all?: boolean;
+  /** The server offers shown names (rooms.alias): a mention of a member's shown name says which handle to write. */
+  alias?: boolean;
+  /** A discussion is on in the room now (rooms.discussion): every message gives every other member a turn. */
+  discussion?: boolean;
 }
 
 const seatWords = (s: SeatInfo): string => `@${s.handle}${s.model ? ` (${operatorText(s.model, 30).shown})` : ""}`;
 const joinWords = (xs: string[]): string => (xs.length <= 1 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+const seatsWord = (n: number): string => (n === 1 ? "1 seat" : `${n} seats`);
+/** A member a turn can reach: not muted and with a session (internal/rooms planAll, decideMention). A state not reported is not judged. */
+const reachable = (s: SeatInfo): boolean => s.state !== SeatStateMuted && s.state !== SeatStateEmpty;
+/** A member that already has a turn waiting or running: a new message folds into it and starts nothing new. */
+const hasTurn = (s: SeatInfo): boolean => s.state === SeatStateWorking || s.state === SeatStateWaking;
 
 /**
  * What sending the message will do, said before it is sent (D-f, CR-4): which seats take a turn and with which
  * model, which mentions start nothing and why, and what the owner's message does to the seat-turn budget (it resets
- * the count, rooms design 4.1). No mention at all: "No seat will take a turn."
+ * the count, rooms design 4.1). No mention at all: "No seat will take a turn." With `@all` (rooms.all) the count of
+ * seats it wakes comes first, then the members it cannot wake; in a discussion (rooms.discussion) it says only how many
+ * seats get a turn (two lines at most on a phone: the discussion's dialog says the rest, the budget line included).
  */
 export function effectLine(i: EffectInput): EffectView {
   const byHandle = new Map(i.members.map((m) => [m.handle.toLowerCase(), m]));
+  const byAlias = new Map(i.alias ? i.members.filter((m) => m.alias).map((m) => [m.alias!.toLowerCase(), m]) : []);
   let handles = parseMentions(i.text).filter((h) => h !== OwnerMention);
   // A handle still being typed at the very end of the box ("@alp|") is not yet a mention of anyone: it is not
   // reported as a seat that is not in the room until the writer has moved on from it.
+  // `@all` and a shown name are whole words too: a message sent right after typing one does what the preview says.
   const typing = typingMention(i.text)?.query;
-  if (typing !== undefined && !byHandle.has(typing)) handles = handles.filter((h) => h !== typing);
+  const whole = (t: string) => byHandle.has(t) || byAlias.has(t) || (!!i.all && (t === AllMention || t === HereMention));
+  if (typing !== undefined && !whole(typing)) handles = handles.filter((h) => h !== typing);
+  // The owner's @all (or @here) is not a seat: it is neither a mention that counts against the limit nor an unknown name.
+  const everyone = !!i.all && handles.some((h) => h === AllMention || h === HereMention);
+  if (i.all) handles = handles.filter((h) => h !== AllMention && h !== HereMention);
   const acting = handles.slice(0, RoomMaxMentions);
+  const reached = everyone ? i.members.filter(reachable) : [];
   const starts: SeatInfo[] = [];
   const notes: string[] = [];
   for (const h of acting) {
     const seat = byHandle.get(h);
-    if (!seat) notes.push(`@${h} is not in this room`);
+    const shown = seat ? undefined : byAlias.get(h);
+    if (shown) notes.push(`${h} is the shown name of @${shown.handle}: write @${shown.handle} to wake it`);
+    else if (!seat) notes.push(`@${h} is not in this room`);
+    else if (everyone) continue; // @all names it already: reached, or among those it cannot wake
     else if (seat.state === SeatStateMuted) notes.push(`@${seat.handle} is muted`);
     else if (seat.state === SeatStateEmpty) notes.push(`@${seat.handle} has no session to wake`);
-    else if (seat.state === SeatStateWorking || seat.state === SeatStateWaking) notes.push(`@${seat.handle} already has a turn waiting`);
+    else if (hasTurn(seat)) notes.push(`@${seat.handle} already has a turn waiting`);
     else starts.push(seat);
   }
   if (handles.length > RoomMaxMentions) notes.push(`only the first ${RoomMaxMentions} mentions count`);
   const parts: string[] = [];
   if (i.paused) parts.push("The room is paused: your message is recorded and no seat takes a turn.");
-  else if (starts.length === 0) parts.push("No seat will take a turn.");
+  else if (everyone) {
+    // One click can wake up to 49 sessions: the count is the first thing said, in plain numbers.
+    const waiting = reached.filter(hasTurn);
+    const woken = reached.filter((s) => !hasTurn(s));
+    starts.push(...woken);
+    parts.push(`@all wakes ${woken.length === 0 ? "no seat" : seatsWord(woken.length)}${waiting.length > 0 ? `; ${waiting.length} already ${waiting.length === 1 ? "has" : "have"} a turn waiting` : ""}.`);
+    const cannot = i.members.filter((s) => !reachable(s)).map((s) => `@${s.handle} (${s.state === SeatStateMuted ? "muted" : "no session"})`);
+    if (cannot.length > 0) parts.push(`Not woken: ${cannot.join(", ")}.`);
+  } else if (i.discussion) {
+    if (starts.length > 0) parts.push(`${joinWords(starts.map(seatWords))} ${starts.length === 1 ? "takes" : "take"} a turn.`);
+    const named = new Set(acting);
+    const others = i.members.filter((s) => reachable(s) && !hasTurn(s) && !named.has(s.handle.toLowerCase()));
+    const one = others.length === 1;
+    const who = starts.length > 0 ? `${one ? "1 other seat" : `${others.length} other seats`} also ${one ? "gets" : "get"}` : `${seatsWord(others.length)} ${one ? "gets" : "get"}`;
+    parts.push(others.length === 0 ? `Discussion on: no${starts.length > 0 ? " other" : ""} seat gets a new turn.` : `Discussion on: ${who} a turn.`);
+    starts.push(...others);
+  } else if (starts.length === 0) parts.push("No seat will take a turn.");
   else parts.push(`${joinWords(starts.map(seatWords))} ${starts.length === 1 ? "takes" : "take"} a turn.`);
   if (notes.length > 0) parts.push(`${notes.join("; ")}.`.replace(/^./, (c) => c.toUpperCase()));
-  if (i.budget !== undefined && i.used !== undefined) {
+  if (i.budget !== undefined && i.used !== undefined && !(i.discussion && !i.paused)) {
     parts.push(`Seat turns: ${Math.max(0, i.budget - i.used)} of ${i.budget} left now; sending sets them back to ${i.budget}.`);
   }
   return { text: parts.join(" "), starts: i.paused ? [] : starts.map((s) => s.handle) };
@@ -356,9 +407,136 @@ export function mentionAtCaret(text: string, caret: number): { start: number; qu
   return typingMention(text.slice(0, caret));
 }
 
-/** Members whose handle starts with what was typed after the "@", the owner's own word `@owner` never offered. */
-export function suggestMentions(members: readonly SeatInfo[], query: string, limit = 6): SeatInfo[] {
-  return members.filter((m) => m.handle.toLowerCase().startsWith(query) && m.handle.toLowerCase() !== OwnerMention).slice(0, limit);
+/**
+ * Members whose handle starts with what was typed after the "@", the owner's own word `@owner` never offered. With shown
+ * names (`byAlias`), a member whose shown name starts with it is offered too: picking it writes the handle, the only
+ * name that wakes the seat.
+ */
+export function suggestMentions(members: readonly SeatInfo[], query: string, limit = 6, byAlias = false): SeatInfo[] {
+  const fits = (m: SeatInfo) => m.handle.toLowerCase().startsWith(query) || (byAlias && !!m.alias && m.alias.toLowerCase().startsWith(query));
+  return members.filter((m) => fits(m) && m.handle.toLowerCase() !== OwnerMention).slice(0, limit);
+}
+
+// ---- shown names (contract 1.8, rooms.alias) ----------------------------------------------------
+
+/**
+ * How a seat is named on screen. With shown names offered and one set: the shown name, then the handle, which is the
+ * only name that wakes it. Otherwise the handle alone, as before.
+ */
+export function seatName(s: Pick<SeatInfo, "handle" | "alias">, aliases: boolean): { shown?: string; handle: string } {
+  const shown = aliases ? s.alias?.trim() : undefined;
+  return shown ? { shown, handle: `@${s.handle}` } : { handle: `@${s.handle}` };
+}
+
+// ---- timed discussions (contract 1.8, rooms.discussion) -----------------------------------------
+
+/** The lengths a discussion can be started or set to, in minutes: a few choices, none above the server's limit. */
+export const DISCUSSION_MINUTES = [15, 30, 60, 90, 120].filter((m) => m <= RoomMaxDiscussionMinutes);
+export const DEFAULT_DISCUSSION_MINUTES = 30;
+export const DISCUSSION_MAX_TURNS = RoomMaxDiscussionTurns;
+export const DISCUSSION_AWAY_MINUTES = RoomDiscussionAwayMinutes;
+/** Why a discussion is limited, in one sentence for the owner. */
+export const DISCUSSION_LIMIT_WORDS = `It is limited so that seats never talk for long without you: it also ends at ${RoomMaxDiscussionTurns} turns, or after ${RoomDiscussionAwayMinutes} minutes without a message from you here.`;
+
+const END_WORDS: Record<string, string> = {
+  [DiscussionEndedTime]: "its time was up",
+  [DiscussionEndedAway]: `you were away for ${RoomDiscussionAwayMinutes} minutes`,
+  [DiscussionEndedTurns]: `it reached ${RoomMaxDiscussionTurns} turns`,
+  [DiscussionEndedOff]: "you turned it off",
+  [DiscussionEndedPaused]: "the room was paused",
+  [DiscussionEndedClosed]: "the room was closed",
+};
+
+export type DiscussionView =
+  | {
+      on: true;
+      /** When it ends by its time, and when it ends unless the owner writes (absent when the server sent none). */
+      until: number;
+      awayAt: number | undefined;
+      turnsUsed: number;
+    }
+  | {
+      on: false;
+      reason: string;
+      /** "Discussion ended: you were away for 15 minutes." */
+      words: string;
+      turnsUsed: number;
+      /** The end was worked out here from the clock: no write has stored it yet. */
+      derived: boolean;
+    };
+
+/** "Discussion ended: <why>." for an end reason the server sent or this page worked out. */
+export function discussionEndWords(reason: string): string {
+  const why = END_WORDS[reason];
+  return why ? `Discussion ended: ${why}.` : `Discussion ended. The server gave the reason "${operatorText(reason, 40).shown}", which this page does not know.`;
+}
+
+/**
+ * A room's latest discussion as of `now` (server time), or undefined when it never had one (or the server's times
+ * cannot be read). The server derives an end by time or absence when it is read, before any write stores it; so does
+ * this, by the same rule (rooms_discussion.go): the end is the earlier of `until` and `away_at`, and at the same
+ * instant it is the time. So the page says "ended" when the time comes, without a reload and without a request.
+ */
+export function discussionView(d: RoomDiscussion | undefined, now: number): DiscussionView | undefined {
+  if (!d) return undefined;
+  const turnsUsed = d.turns_used ?? 0;
+  if (d.ended_reason) return { on: false, reason: d.ended_reason, words: discussionEndWords(d.ended_reason), turnsUsed, derived: false };
+  const until = Date.parse(d.until);
+  if (Number.isNaN(until)) return undefined;
+  const away = d.away_at ? Date.parse(d.away_at) : NaN;
+  const awayAt = Number.isNaN(away) ? undefined : away;
+  const derive = (reason: string): DiscussionView => ({ on: false, reason, words: discussionEndWords(reason), turnsUsed, derived: true });
+  if (turnsUsed >= RoomMaxDiscussionTurns) return derive(DiscussionEndedTurns);
+  const end = awayAt === undefined ? until : Math.min(until, awayAt);
+  if (now >= end) return derive(awayAt === undefined || until <= awayAt ? DiscussionEndedTime : DiscussionEndedAway);
+  return { on: true, until, awayAt, turnsUsed };
+}
+
+/** True when a discussion is on in the room now. */
+export const discussionOn = (d: RoomDiscussion | undefined, now: number): boolean => discussionView(d, now)?.on === true;
+
+/** "14:20" in the reader's own time zone and clock style. */
+export const clockWords = (ms: number): string => new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(ms);
+
+/** The discussion dialog's sentences while one is on, times in the reader's local time. */
+export function discussionOnWords(v: Extract<DiscussionView, { on: true }>, clock: (ms: number) => string = clockWords): { head: string; detail: string } {
+  const away = v.awayAt !== undefined && v.awayAt < v.until ? ` It ends at ${clock(v.awayAt)} unless you write here.` : "";
+  return {
+    head: `Discussion on until ${clock(v.until)}.${away} ${v.turnsUsed} of ${RoomMaxDiscussionTurns} turns used.`,
+    detail: `Every message reaches every seat, and a seat replies only when it adds something new. Its turns use no seat turns. Each message you send here counts as you being here for ${RoomDiscussionAwayMinutes} more minutes.`,
+  };
+}
+
+const END_SHORT: Record<string, string> = {
+  [DiscussionEndedTime]: "time up",
+  [DiscussionEndedAway]: "you were away",
+  [DiscussionEndedTurns]: `${RoomMaxDiscussionTurns} turns`,
+  [DiscussionEndedOff]: "turned off",
+  [DiscussionEndedPaused]: "room paused",
+  [DiscussionEndedClosed]: "room closed",
+};
+
+/**
+ * The discussion's one compact control, short enough for a phone's Send row. `full` is what a wide screen shows and the
+ * control's accessible name: "Discussion until 11:00 PM · 3/60 turns · ends 10:45 PM unless you write", or "Discussion
+ * ended: you were away". `short` is what a phone shows, a part of the name ("Until 11:00 PM · 3/60 turns", "Ended: you
+ * were away": the line above says "Discussion on"); a phone cuts it short before it moves Send.
+ */
+export function discussionLabel(v: DiscussionView, clock: (ms: number) => string = clockWords): { full: string; short: string } {
+  if (!v.on) {
+    const why = END_SHORT[v.reason];
+    return { full: why ? `Discussion ended: ${why}` : "Discussion ended", short: why ? `Ended: ${why}` : "Ended" };
+  }
+  const turns = `${v.turnsUsed}/${RoomMaxDiscussionTurns} turns`;
+  const away = v.awayAt !== undefined && v.awayAt < v.until ? ` · ends ${clock(v.awayAt)} unless you write` : "";
+  return { full: `Discussion until ${clock(v.until)} · ${turns}${away}`, short: `Until ${clock(v.until)} · ${turns}` };
+}
+
+/** The next instant at which a running discussion ends by itself (its time or the owner's absence), after `now`. */
+export function discussionNextEnd(d: RoomDiscussion | undefined, now: number): number | undefined {
+  const v = discussionView(d, now);
+  if (!v?.on) return undefined;
+  return v.awayAt === undefined ? v.until : Math.min(v.until, v.awayAt);
 }
 
 // ---- terminal commands ----------------------------------------------------------
@@ -391,6 +569,10 @@ export const ownerCommand = {
   revokeInvite: (invite: string) => `opskit room owner revoke-invite --invite ${commandArg(invite, "<invite>")}`,
   /** No seat: the owner takes the lead. */
   setLead: (room: string, seat?: string) => `opskit room owner set-lead --room ${commandArg(room, "<room>")}${seat ? ` --seat ${commandArg(seat, "<seat>")}` : ""}`,
+  /** The kit ends a discussion only (--minutes 0); one starts or changes in the browser. */
+  endDiscussion: (room: string) => `opskit room owner discuss --room ${commandArg(room, "<room>")} --minutes 0`,
+  /** No alias: the kit clears the shown name. */
+  setAlias: (seat: string, alias?: string) => `opskit room owner set-alias --seat ${commandArg(seat, "<seat>")}${alias ? ` --alias ${commandArg(alias, "<name>")}` : ""}`,
   denyRequest: (request: string, reason?: string) => `opskit room owner deny-request --request ${commandArg(request, "<request>")}${reason ? ` --reason ${commandText(reason, "<reason>")}` : ""}`,
 } as const;
 

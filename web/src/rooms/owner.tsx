@@ -18,6 +18,18 @@ export const useOwnerEnabled = (): boolean => useContext(OwnerContext);
 /** True when the server advertises `rooms.invites` (contract 1.7): invites, the lead, and seat turns up to 30. */
 export const InvitesContext = createContext(false);
 export const useInvitesEnabled = (): boolean => useContext(InvitesContext);
+/**
+ * What contract 1.8 added, each on only when the server advertises it: the owner's `@all` (rooms.all), shown names
+ * (rooms.alias) and timed discussions (rooms.discussion). With one off, its part of the screen is as it was before.
+ */
+export interface RoomFeatures {
+  all: boolean;
+  alias: boolean;
+  discussion: boolean;
+}
+export const NO_ROOM_FEATURES: RoomFeatures = { all: false, alias: false, discussion: false };
+export const RoomFeaturesContext = createContext<RoomFeatures>(NO_ROOM_FEATURES);
+export const useRoomFeatures = (): RoomFeatures => useContext(RoomFeaturesContext);
 
 interface Options<V> {
   /** What a screen reader hears when the action is done and the screen shows it. */
@@ -63,42 +75,52 @@ export function useOwnerAction<V>(call: (vars: V) => Promise<RoomOwnerResponse>,
   });
 }
 
-/** What a refusal says, in words an owner can act on: what failed, what was changed (nothing), and what to do. */
-export function failureWords(error: unknown, conflict?: string): { title: string; detail: string | undefined } {
+/**
+ * What a refusal says, in words an owner can act on: what failed, what was changed (nothing), and what to do. The
+ * server's own hint, when it sent one, is shown as it came.
+ */
+export function failureWords(error: unknown, conflict?: string, refused?: string): { title: string; detail: string | undefined; hint?: string } {
   if (error instanceof ApiError) {
-    const server = error.body?.error || undefined;
-    switch (error.status) {
-      case 401:
-        return { title: "Your session ended, so nothing was changed.", detail: "Sign in again, then repeat the action." };
-      case 403:
-        return { title: "Your session cannot change rooms.", detail: server };
-      case 404:
-        return { title: "That room, seat or request no longer exists. Nothing was changed.", detail: server };
-      case 409:
-        return { title: conflict ?? "This room changed. Review and try again.", detail: server };
-      case 413:
-        return { title: "That is too long for the server. Nothing was changed.", detail: server };
-      case 429:
-      case 503:
-        return { title: "The server is busy. Nothing was changed.", detail: error.retryAfterSec ? `Try again in ${error.retryAfterSec} s.` : (server ?? "Try again shortly.") };
-      default:
-        return { title: `The server refused (${error.status}). Nothing was changed.`, detail: server };
-    }
+    const words = failureTitle(error, conflict, refused);
+    const hint = error.body?.hint?.trim();
+    return hint && error.status !== 401 ? { ...words, hint } : words;
   }
   if (error instanceof NetworkError) return { title: "Could not reach the server.", detail: "The action may not have happened: check the room before trying again." };
   return { title: "The action failed.", detail: error instanceof Error ? error.message : undefined };
 }
 
-/** The refusal of an owner action, beside the control that asked. */
-export function OwnerFailure({ error, conflict }: { error: unknown; conflict?: string }) {
+function failureTitle(error: ApiError, conflict: string | undefined, refused: string | undefined): { title: string; detail: string | undefined } {
+  const server = error.body?.error || undefined;
+  switch (error.status) {
+    case 401:
+      return { title: "Your session ended, so nothing was changed.", detail: "Sign in again, then repeat the action." };
+    case 403:
+      return { title: refused ?? "Your session cannot change rooms.", detail: server };
+    case 404:
+      return { title: "That room, seat or request no longer exists. Nothing was changed.", detail: server };
+    case 409:
+      return { title: conflict ?? "This room changed. Review and try again.", detail: server };
+    case 413:
+      return { title: "That is too long for the server. Nothing was changed.", detail: server };
+    case 429:
+    case 503:
+      return { title: "The server is busy. Nothing was changed.", detail: error.retryAfterSec ? `Try again in ${error.retryAfterSec} s.` : (server ?? "Try again shortly.") };
+    default:
+      return { title: `The server refused (${error.status}). Nothing was changed.`, detail: server };
+  }
+}
+
+/** The refusal of an owner action, beside the control that asked. `refused` is what a 403 means for this action. */
+export function OwnerFailure({ error, conflict, refused }: { error: unknown; conflict?: string; refused?: string }) {
   if (error === null || error === undefined) return null;
-  const f = failureWords(error, conflict);
+  const f = failureWords(error, conflict, refused);
   return (
     <p className="field__error owner-failure" role="alert">
       <Glyph name="error" />
       <span>
         {f.title}
         {f.detail ? <span className="owner-failure__detail"> {f.detail}</span> : null}
+        {f.hint ? <span className="owner-failure__hint"> {f.hint}</span> : null}
       </span>
     </p>
   );

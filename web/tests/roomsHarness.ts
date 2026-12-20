@@ -7,6 +7,8 @@ import type { FakeRooms } from "./fakeRooms";
 
 export const ROOMS_META = metaWith(["bus", "fleet.nodes", "memory", "memory.search.fts", "stream.typed", "rooms", "rooms.owner"]);
 export const ROOMS_INVITES_META = metaWith(["bus", "fleet.nodes", "memory", "memory.search.fts", "stream.typed", "rooms", "rooms.owner", "rooms.invites"]);
+/** A contract 1.8 server: the 1.7 owner's screen plus @all, shown names and timed discussions. */
+export const ROOMS_18_META = metaWith(["bus", "fleet.nodes", "memory", "memory.search.fts", "stream.typed", "rooms", "rooms.owner", "rooms.invites", "rooms.all", "rooms.alias", "rooms.discussion"]);
 export const ROOMS_READ_ONLY_META = metaWith(["fleet.nodes", "stream.typed", "rooms"]);
 
 export function roomsNet(fake: FakeRooms, meta = ROOMS_META) {

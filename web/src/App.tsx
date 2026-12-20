@@ -5,7 +5,7 @@ import { LiveRegionProvider } from "./components/LiveRegion";
 import { LoadingState } from "./components/states";
 import { NotOfferedState } from "./components/states";
 import { bootView, isFullMeta, useMeta, hasCapability } from "./api/meta";
-import { CapabilityBus, CapabilityFleetNodes, CapabilityMemory, CapabilityMemorySearchFTS, CapabilityRooms, CapabilityRoomsInvites, CapabilityRoomsOwner, CapabilityStreamTyped, type Meta } from "./generated/cockpitapi";
+import { CapabilityBus, CapabilityFleetNodes, CapabilityMemory, CapabilityMemorySearchFTS, CapabilityRooms, CapabilityRoomsAlias, CapabilityRoomsAll, CapabilityRoomsDiscussion, CapabilityRoomsInvites, CapabilityRoomsOwner, CapabilityStreamTyped, type Meta } from "./generated/cockpitapi";
 import { onUnauthenticated } from "./api/http";
 import { markExpired } from "./api/authGate";
 import { LiveProvider, type CreateEventSource } from "./live/LiveProvider";
@@ -46,6 +46,10 @@ function Routes({ meta }: { meta: Meta }) {
   const rooms = hasCapability(meta, CapabilityRooms);
   const roomsOwner = hasCapability(meta, CapabilityRoomsOwner);
   const roomsInvites = roomsOwner && hasCapability(meta, CapabilityRoomsInvites);
+  // Contract 1.8: @all is written by the owner only; shown names and a discussion are shown to every reader.
+  const roomsAll = roomsOwner && hasCapability(meta, CapabilityRoomsAll);
+  const roomsAlias = hasCapability(meta, CapabilityRoomsAlias);
+  const roomsDiscussion = hasCapability(meta, CapabilityRoomsDiscussion);
   const [location] = useLocation();
   const landing = defaultRoute(meta.capabilities);
   return (
@@ -66,7 +70,7 @@ function Routes({ meta }: { meta: Meta }) {
         {(p) =>
           rooms ? (
             <Suspense fallback={<LoadingState what="rooms" />}>
-              <RoomsView roomId={p.id === undefined ? undefined : decodeURIComponent(p.id)} ownerOffered={roomsOwner} invitesOffered={roomsInvites} fleetOffered={fleet} />
+              <RoomsView roomId={p.id === undefined ? undefined : decodeURIComponent(p.id)} ownerOffered={roomsOwner} invitesOffered={roomsInvites} allOffered={roomsAll} aliasOffered={roomsAlias} discussionOffered={roomsDiscussion} fleetOffered={fleet} />
             </Suspense>
           ) : (
             <NotOfferedState what="Rooms" />

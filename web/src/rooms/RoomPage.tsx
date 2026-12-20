@@ -14,12 +14,13 @@ import { OperatorText } from "../components/OperatorText";
 import { StatusBanner } from "../components/StatusBanner";
 import { Time } from "../components/Time";
 import { PromptBudget, type RoomBrief, type RoomDetailResponse, type SeatInfo } from "../generated/cockpitapi";
-import { clip } from "../lib/text";
+import { clip, operatorText } from "../lib/text";
 import { useCssHeight } from "../lib/useCssHeight";
 import { CloseRoomDialog } from "./dialogs";
 import { Composer, type ComposerHandle } from "./Composer";
-import { promptViews, promptsWords, roomHref, roomStateView, turnLimit, viewIsDefault, ownerCommand, waitingReason, type PromptView, type RoomsParams } from "./model";
-import { CopyAsCommand, OwnerFailure, PendingButton, useInvitesEnabled, useOwnerAction, useOwnerEnabled } from "./owner";
+import { discussionOn, promptViews, promptsWords, roomHref, roomStateView, turnLimit, viewIsDefault, ownerCommand, waitingReason, type PromptView, type RoomsParams } from "./model";
+import { CopyAsCommand, OwnerFailure, PendingButton, useInvitesEnabled, useOwnerAction, useOwnerEnabled, useRoomFeatures } from "./owner";
+import { DiscussionStatus, StartDiscussion, useDiscussionNow } from "./Discussion";
 import { TranscriptItems, type TranscriptShared } from "./Transcript";
 import { useTranscript } from "./useTranscript";
 import { showingLine } from "./items";
@@ -134,6 +135,7 @@ function Briefing({ brief, closed, open, onToggle, summaryRef }: { brief: RoomBr
 
 function FilterBar({ view, roomId, members, shown, loaded }: { view: RoomsParams; roomId: string; members: readonly SeatInfo[]; shown: number; loaded: number }) {
   const [, navigate] = useLocation();
+  const { alias: aliases } = useRoomFeatures();
   const id = useId();
   const go = (next: Partial<RoomsParams>) => navigate(roomHref(roomId, { ...view, ...next }), { replace: true });
   return (
@@ -153,6 +155,7 @@ function FilterBar({ view, roomId, members, shown, loaded }: { view: RoomsParams
           {members.map((m) => (
             <option key={m.handle} value={m.handle}>
               @{m.handle}
+              {aliases && m.alias ? ` (${operatorText(m.alias, 40).shown})` : ""}
             </option>
           ))}
         </select>
@@ -191,8 +194,10 @@ export function RoomBody({
   controlRef: RefObject<RoomBodyHandle | null>;
 }) {
   const owner = useOwnerEnabled();
+  const features = useRoomFeatures();
   const announce = useAnnounce();
   const room = detail.room;
+  const now = useDiscussionNow(room.discussion);
   const st = roomStateView(room);
   const closed = st.kind === "closed";
   const paused = st.kind === "paused";
@@ -296,6 +301,7 @@ export function RoomBody({
               <CopyAsCommand compact command={ownerCommand.setLead(id)} />
             </span>
           ) : null}
+          {features.discussion ? <StartDiscussion room={id} discussion={room.discussion} closed={closed} paused={paused} /> : null}
           <button type="button" className="btn" onClick={() => setClosing(true)}>
             Close room…
           </button>
@@ -303,6 +309,9 @@ export function RoomBody({
       ) : null}
     </div>
   );
+
+  // The discussion's one control: next to Send, where a phone keeps it in view (or under the note when there is no composer).
+  const discussionStatus = features.discussion && room.discussion ? <DiscussionStatus room={id} discussion={room.discussion} closed={closed} paused={paused} /> : null;
 
   return (
     <div className="room" data-room={id}>
@@ -450,8 +459,22 @@ export function RoomBody({
             <Glyph name="info" /> Writing to a room needs room controls, which this server does not offer.
           </p>
         ) : (
-          <Composer ref={composer} key={id} roomId={id} members={members} budget={detail.turn_budget} used={detail.turns_used} paused={paused} onSent={tx.jumpLatest} />
+          <Composer
+            ref={composer}
+            key={id}
+            roomId={id}
+            members={members}
+            budget={detail.turn_budget}
+            used={detail.turns_used}
+            paused={paused}
+            all={features.all}
+            alias={features.alias}
+            discussion={features.discussion && discussionOn(room.discussion, now)}
+            aside={discussionStatus}
+            onSent={tx.jumpLatest}
+          />
         )}
+        {(closed || !owner) && discussionStatus ? <div className="dock__status">{discussionStatus}</div> : null}
       </div>
 
       {closing ? <CloseRoomDialog room={id} name={name} onClose={() => setClosing(false)} onDone={() => setClosing(false)} /> : null}

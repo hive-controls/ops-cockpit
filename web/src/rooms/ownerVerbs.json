@@ -1,5 +1,5 @@
 {
-  "source": "ops-kit repository: internal/rooms/owner.go (OwnerActions, the one table of the owner verbs), cmd/opskit/room_owner.go (ownerFlagHelp: which inputs are switches) and cmd/opskit/room.go (the read verbs), as of contract 1.7 (which added invite, show-invite, revoke-invite and set-lead). This file is a copy: it is checked against the commands this screen copies (ownerCommand.test.ts), and it is updated by hand when the kit's table changes. No code here imports the kit.",
+  "source": "ops-kit repository: internal/rooms/owner.go (OwnerActions, the one table of the owner verbs), cmd/opskit/room_owner.go (ownerFlagHelp: which inputs are switches) and cmd/opskit/room.go (the read verbs), as of contract 1.8 (1.7 added invite, show-invite, revoke-invite and set-lead; 1.8 added discuss and set-alias). This file is a copy: it is checked against the commands this screen copies (ownerCommand.test.ts), and it is updated by hand when the kit's table changes. No code here imports the kit.",
   "command": "opskit room owner",
   "switches": ["listed", "off"],
   "repeatable": ["member"],
@@ -20,7 +20,9 @@
     { "verb": "invite", "action": "invite", "required": ["room", "seat"], "optional": ["brief", "machine", "repo"] },
     { "verb": "show-invite", "action": "show_invite", "required": ["invite"], "optional": [] },
     { "verb": "revoke-invite", "action": "revoke_invite", "required": ["invite"], "optional": [] },
-    { "verb": "set-lead", "action": "set_lead", "required": ["room"], "optional": ["seat"] }
+    { "verb": "set-lead", "action": "set_lead", "required": ["room"], "optional": ["seat"] },
+    { "verb": "discuss", "action": "discuss", "required": ["room", "minutes"], "optional": [] },
+    { "verb": "set-alias", "action": "set_alias", "required": ["seat"], "optional": ["alias"] }
   ],
   "reads": [
     { "verb": "opskit room list", "flags": ["seat", "listed", "closed"] },

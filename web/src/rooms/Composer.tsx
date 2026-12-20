@@ -3,12 +3,13 @@
 // in memory while the page lives. A draft is never written to storage, and a
 // live refetch never touches it. A send is retried with the same idempotency id
 // until the text changes, so a repeat after a lost answer cannot post twice.
-import { useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type Ref } from "react";
+import { useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import { ownerActions } from "../api/rooms";
 import { Glyph } from "../components/Icon";
 import { useAnnounce } from "../components/LiveRegion";
 import { OperatorText } from "../components/OperatorText";
 import type { SeatInfo } from "../generated/cockpitapi";
+import { operatorText } from "../lib/text";
 import { CopyAsCommand, OwnerFailure, useOwnerAction } from "./owner";
 import { MESSAGE_LIMIT_BYTES, effectLine, formatKiB, mentionAtCaret, overMessageLimit, ownerCommand, suggestMentions, utf8Bytes } from "./model";
 
@@ -35,6 +36,10 @@ export function Composer({
   budget,
   used,
   paused,
+  all = false,
+  alias = false,
+  discussion = false,
+  aside,
   ref,
   onSent,
 }: {
@@ -43,6 +48,12 @@ export function Composer({
   budget: number | undefined;
   used: number | undefined;
   paused: boolean;
+  /** Contract 1.8: the server takes the owner's @all, shows shown names, and has a discussion on in this room now. */
+  all?: boolean;
+  alias?: boolean;
+  discussion?: boolean;
+  /** Shown at the end of the Send row (the discussion's control), where a phone keeps it in view. */
+  aside?: ReactNode;
   ref?: Ref<ComposerHandle>;
   onSent: () => void;
 }) {
@@ -91,13 +102,13 @@ export function Composer({
     [roomId],
   );
 
-  const effect = useMemo(() => effectLine({ text, members, budget, used, paused }), [text, members, budget, used, paused]);
+  const effect = useMemo(() => effectLine({ text, members, budget, used, paused, all, alias, discussion }), [text, members, budget, used, paused, all, alias, discussion]);
   const bytes = utf8Bytes(text);
   const over = overMessageLimit(text);
   const nearLimit = bytes > MESSAGE_LIMIT_BYTES * 0.8;
 
   const mention = mentionAtCaret(text, caret);
-  const options = mention && dismissedAt !== mention.start ? suggestMentions(members, mention.query) : [];
+  const options = mention && dismissedAt !== mention.start ? suggestMentions(members, mention.query, 6, alias) : [];
   const open = options.length > 0;
   const activeIndex = Math.min(active, Math.max(0, options.length - 1));
 
@@ -215,7 +226,7 @@ export function Composer({
                   pick(s);
                 }}
               >
-                <OperatorText value={`@${s.handle}`} max={40} /> {s.model ? <span className="muted">{s.model}</span> : null}
+                <OperatorText value={`@${s.handle}`} max={40} /> {alias && s.alias ? <span className="muted">(shown as {operatorText(s.alias, 40).shown})</span> : null} {s.model ? <span className="muted">{s.model}</span> : null}
               </li>
             ))}
           </ul>
@@ -247,6 +258,7 @@ export function Composer({
         </button>
         <span className="muted">Ctrl or Cmd + Enter sends.</span>
         <CopyAsCommand compact command={ownerCommand.send(roomId, text.trim() || undefined)} />
+        {aside ? <span className="composer__aside">{aside}</span> : null}
       </div>
     </form>
   );

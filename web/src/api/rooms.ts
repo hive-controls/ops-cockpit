@@ -206,4 +206,10 @@ export const ownerActions = {
   revokeInvite: (body: Required<Pick<Body, "invite">>) => request<RoomOwnerResponse>("rooms.owner.revoke_invite", { body }),
   /** No seat: the owner takes the lead. */
   setLead: (body: Required<Pick<Body, "room">> & Pick<Body, "seat">) => request<RoomOwnerResponse>("rooms.owner.set_lead", { body }),
+  // Contract 1.8. A discussion counts only from a person: these are called from a click and nowhere else (no timer, no
+  // effect), and like every request they go with the session cookie and no Authorization header (http.ts).
+  /** minutes 1..120 starts one or moves the end of the running one; 0 ends it. */
+  discuss: (body: Required<Pick<Body, "room" | "minutes">>) => request<RoomOwnerResponse>("rooms.owner.discuss", { body }),
+  /** An empty alias clears the shown name. */
+  setAlias: (body: Required<Pick<Body, "seat" | "alias">>) => request<RoomOwnerResponse>("rooms.owner.set_alias", { body }),
 } as const;

@@ -10,8 +10,10 @@ import { OperatorText } from "../components/OperatorText";
 import { EmptyState } from "../components/states";
 import { TerminalCommand } from "../components/TerminalCommand";
 import { RoomStateClosed, type RoomSummary } from "../generated/cockpitapi";
-import { groupRooms, omitsWhatIsEmpty, listCommand, roomHref, roomStateView, waitingReason, type RoomsParams } from "./model";
-import { useOwnerEnabled } from "./owner";
+import { clockWords, discussionView, groupRooms, omitsWhatIsEmpty, listCommand, roomHref, roomStateView, waitingReason, type RoomsParams } from "./model";
+import { useOwnerEnabled, useRoomFeatures } from "./owner";
+import { Glyph } from "../components/Icon";
+import { useDiscussionNow } from "./Discussion";
 import { RequestsPanel } from "./Requests";
 import type { UseQueryResult } from "@tanstack/react-query";
 
@@ -19,6 +21,9 @@ export function RoomRow({ room, selected, view }: { room: RoomSummary; selected:
   const st = roomStateView(room);
   const reason = waitingReason(room);
   const seats = room.member_count ?? room.members?.length ?? (omitsWhatIsEmpty(room) ? 0 : undefined);
+  const now = useDiscussionNow(room.discussion);
+  const { discussion: discussions } = useRoomFeatures();
+  const talk = discussions ? discussionView(room.discussion, now) : undefined;
   return (
     <li className="room-row">
       <Link href={roomHref(room.id, { ...view, seats: false })} aria-current={selected ? "page" : undefined} className="room-row__link" data-room-id={room.id}>
@@ -28,6 +33,11 @@ export function RoomRow({ room, selected, view }: { room: RoomSummary; selected:
         <span className="room-row__state">
           {st.kind === "not-reported" ? <EvidenceChip kind="not-reported">State not reported</EvidenceChip> : <Chip tone={st.tone} glyph={st.glyph}>{st.kind === "unrecognised" ? `Unrecognised state: ${st.raw ?? ""}` : st.word}</Chip>}
         </span>
+        {talk?.on ? (
+          <span className="room-row__discussion" data-testid="room-discussion">
+            <Glyph name="live" /> Discussion on until {clockWords(talk.until)}
+          </span>
+        ) : null}
         {reason ? (
           <span className="room-row__reason">
             <OperatorText value={reason} max={400} />

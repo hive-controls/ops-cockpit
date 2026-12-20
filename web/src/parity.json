@@ -31,6 +31,8 @@
     { "action_id": "rooms.owner.invite", "method": "POST", "route": "/v1/rooms/owner/invite", "cli_verb": "opskit room owner invite", "step": 4, "status": "existing" },
     { "action_id": "rooms.owner.show_invite", "method": "POST", "route": "/v1/rooms/owner/show_invite", "cli_verb": "opskit room owner show-invite", "step": 4, "status": "existing" },
     { "action_id": "rooms.owner.revoke_invite", "method": "POST", "route": "/v1/rooms/owner/revoke_invite", "cli_verb": "opskit room owner revoke-invite", "step": 4, "status": "existing" },
-    { "action_id": "rooms.owner.set_lead", "method": "POST", "route": "/v1/rooms/owner/set_lead", "cli_verb": "opskit room owner set-lead", "step": 4, "status": "existing" }
+    { "action_id": "rooms.owner.set_lead", "method": "POST", "route": "/v1/rooms/owner/set_lead", "cli_verb": "opskit room owner set-lead", "step": 4, "status": "existing" },
+    { "action_id": "rooms.owner.discuss", "method": "POST", "route": "/v1/rooms/owner/discuss", "cli_verb": "opskit room owner discuss", "step": 4, "status": "existing" },
+    { "action_id": "rooms.owner.set_alias", "method": "POST", "route": "/v1/rooms/owner/set_alias", "cli_verb": "opskit room owner set-alias", "step": 4, "status": "existing" }
   ]
 }

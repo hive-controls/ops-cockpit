@@ -62,6 +62,8 @@ const copied: Record<string, string[]> = {
   "show-invite": [ownerCommand.showInvite("inv-1")],
   "revoke-invite": [ownerCommand.revokeInvite("inv-1")],
   "set-lead": [ownerCommand.setLead("r", "alpha"), ownerCommand.setLead("r")],
+  discuss: [ownerCommand.endDiscussion("r")],
+  "set-alias": [ownerCommand.setAlias("alpha", "reviewer"), ownerCommand.setAlias("alpha")],
 };
 
 describe("ownerVerbs.json is the kit's table", () => {
