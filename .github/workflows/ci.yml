@@ -10,19 +10,20 @@ on:
 permissions:
   contents: read
 
-# One run per change. A new push to a pull request cancels the run it replaces.
-# A label other than cross-os starts a run whose jobs are all skipped (see the
-# `if` on each job); it gets its own group so it cannot cancel the real run.
-# Runs on main, on tags and started by hand are never cancelled: each has its own
+# One run at a time per pull request: a new push or a new label cancels the run
+# it replaces and starts a full one, so several labels added together (Dependabot
+# does that) end as one run. Every run on a pull request runs every job: a run
+# whose jobs were skipped for an unrelated label would report "skipped" for the
+# required checks, and GitHub counts that as passing, which could hide a failure.
+# Runs on main and runs started by hand are never cancelled: each has its own
 # group, named by the run id.
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'cross-os') && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'cross-os') }}
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test-linux:
     name: Test (ubuntu-latest + cross-compile)
-    if: github.event.action != 'labeled' || github.event.label.name == 'cross-os'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -138,7 +139,6 @@ jobs:
   # their own UI build and two browsers, and are the longest part of a run.
   browser:
     name: Browser tests (Chromium, WebKit)
-    if: github.event.action != 'labeled' || github.event.label.name == 'cross-os'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -172,7 +172,7 @@ jobs:
 
   cross-os-test:
     name: Native (${{ matrix.os }})
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (contains(github.event.pull_request.labels.*.name, 'cross-os') && (github.event.action != 'labeled' || github.event.label.name == 'cross-os'))
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'cross-os')
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -245,7 +245,6 @@ jobs:
   # version go.mod names (the one CI and the release build use).
   govulncheck:
     name: Vulnerability check (govulncheck)
-    if: github.event.action != 'labeled' || github.event.label.name == 'cross-os'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -264,7 +263,6 @@ jobs:
 
   release-check:
     name: GoReleaser Config Check
-    if: github.event.action != 'labeled' || github.event.label.name == 'cross-os'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
