@@ -174,14 +174,43 @@ async function messageRoom(page: Page) {
     return Math.round(bottom - top);
   });
 }
-/**
- * main's numbers (282e719, no discussion feature), measured with messageRoom in the same room (two seats, the same eight
- * messages, the composer empty and not focused, scrolled to the newest message) by a throwaway copy of this test run
- * against main's own build: 350 px in Chromium at 360x740 and 404 px in WebKit (iPhone 15) at 390x844.
- */
-const MAIN_MESSAGE_ROOM = { chromium: 350, webkit: 404 };
+/** The room at its newest message with nothing focused, as a person sees it after reading. */
+async function settleAtNewest(page: Page) {
+  await page.evaluate(() => {
+    (document.activeElement as HTMLElement | null)?.blur();
+    window.scrollTo(0, document.documentElement.scrollHeight);
+  });
+  await page.waitForTimeout(300);
+}
 
-test("on a phone the discussion's control is in view at once, the preview stays at two lines, and the messages keep main's room", async ({ page }) => {
+/**
+ * Wider text, as a phone or a Linux machine with wider fonts draws it (the CI runner wrapped the control under Send at
+ * 360 px where Windows did not): a wide fallback font and some letter spacing on the whole page. Set through the CSSOM,
+ * which the page's CSP allows (a style element or attribute it refuses).
+ */
+async function widenText(page: Page) {
+  await page.evaluate(() => {
+    document.documentElement.style.fontFamily = "Verdana, 'DejaVu Sans', sans-serif";
+    document.documentElement.style.letterSpacing = "0.04em";
+  });
+  await page.waitForTimeout(300);
+}
+
+/** The control shares Send's row, Send keeps its whole label and its size, and nothing scrolls sideways. */
+async function expectOnSendRow(page: Page, label: string) {
+  const send = page.getByRole("button", { name: "Send", exact: true });
+  const [sendBox, stateBox] = [await send.boundingBox(), await state(page).boundingBox()];
+  expect(Math.abs(sendBox!.y + sendBox!.height / 2 - (stateBox!.y + stateBox!.height / 2)), `${label}: the control is on Send's row`).toBeLessThan(8);
+  expect(stateBox!.x, `${label}: the control is right of Send`).toBeGreaterThan(sendBox!.x + sendBox!.width);
+  const sendFits = await send.evaluate((e) => e.scrollWidth <= e.clientWidth);
+  expect(sendFits, `${label}: Send shows its whole label`).toBe(true);
+  if (isWebKit(page)) expect(sendBox!.height, `${label}: Send keeps a 44 px target`).toBeGreaterThanOrEqual(44);
+  await expect(state(page)).toBeInViewport({ ratio: 1 });
+  const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(over, `${label}: sideways scroll`).toBeLessThanOrEqual(0);
+}
+
+test("on a phone the discussion's control is in view at once and stays on Send's row with wider text, the preview stays at two lines, and the messages keep their room", async ({ page }) => {
   test.setTimeout(180_000);
   const webkit = isWebKit(page);
   const room = await makeRoom("Long talk", ["scout", "ranger"]);
@@ -191,19 +220,18 @@ test("on a phone the discussion's control is in view at once, the preview stays 
   await page.setViewportSize(size);
   await page.goto(`/rooms/${room}`);
   await expect(page.locator("article.msg").first()).toBeVisible();
+  // The baseline, in this run, on this machine's fonts: the same room before any discussion (as main shows every room).
+  await settleAtNewest(page);
+  const before = await messageRoom(page);
+
   await tap(page, startButton(page));
   await tap(page, page.getByRole("dialog", { name: "Start a discussion?" }).getByRole("button", { name: "Start discussion" }));
   await expect(state(page)).toContainText("0/60 turns");
-  await page.evaluate(() => {
-    (document.activeElement as HTMLElement | null)?.blur();
-    window.scrollTo(0, document.documentElement.scrollHeight);
-  });
-  await page.waitForTimeout(300);
-  await expect(state(page)).toBeInViewport({ ratio: 1 });
-  // The phone drops the lead word (the line above says "Discussion on") and the away time, so the control shares Send's row.
-  await expect(state(page).locator(".discussion-status__wide")).toBeHidden();
-  const [sendBox, stateBox] = [await page.getByRole("button", { name: "Send", exact: true }).boundingBox(), await state(page).boundingBox()];
-  expect(Math.abs(sendBox!.y + sendBox!.height / 2 - (stateBox!.y + stateBox!.height / 2)), "the control is on Send's row").toBeLessThan(8);
+  await settleAtNewest(page);
+  // The phone shows the short words (the line above says "Discussion on"), so the control shares Send's row.
+  await expect(state(page).locator(".discussion-status__full")).toBeHidden();
+  await expect(state(page).locator(".discussion-status__short")).toHaveText(/^Until \d.* · 0\/60 turns$/);
+  await expectOnSendRow(page, "this machine's fonts");
   await expect(effect(page)).toContainText("Discussion on: 2 seats get a turn.");
   const lines = await effect(page).evaluate((e) => {
     const cs = getComputedStyle(e);
@@ -211,15 +239,20 @@ test("on a phone the discussion's control is in view at once, the preview stays 
     return Math.round(e.getBoundingClientRect().height / lh);
   });
   expect(lines, "the preview's lines").toBeLessThanOrEqual(2);
-  const height = await messageRoom(page);
-  const main = webkit ? MAIN_MESSAGE_ROOM.webkit : MAIN_MESSAGE_ROOM.chromium;
-  test.info().annotations.push({ type: "message room", description: `${height} px at ${size.width}x${size.height} (main: ${main} px)` });
-  console.log(`MESSAGE-ROOM ${webkit ? "webkit" : "chromium"} ${size.width}x${size.height}: ${height} px (main ${main} px)`);
-  expect(height, "the messages' height on a phone, against main's").toBeGreaterThanOrEqual(main);
+  const during = await messageRoom(page);
+  test.info().annotations.push({ type: "message room", description: `${during} px with a discussion on, ${before} px before it, at ${size.width}x${size.height}` });
+  console.log(`MESSAGE-ROOM ${webkit ? "webkit" : "chromium"} ${size.width}x${size.height}: ${during} px with a discussion on, ${before} px before`);
+  expect(during, "the messages' height with a discussion on, against the same room before it").toBeGreaterThanOrEqual(before);
   if (SHOTS) await page.screenshot({ path: join(SHOTS, `rooms18-discussion-phone-height.${webkit ? "phone-webkit" : "phone"}.png`) });
-  // The control opens where it is, with a tap.
+
+  // Wider text: the control gives way (its label is cut short), never Send, and the row does not wrap.
+  await widenText(page);
+  await settleAtNewest(page);
+  await expectOnSendRow(page, "wider text");
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, `rooms18-discussion-wide-text.${webkit ? "phone-webkit" : "phone"}.png`) });
+  // The control opens where it is, with a tap; the dialog has the whole text.
   await tap(page, state(page));
-  await expect(page.getByRole("dialog", { name: "Discussion on" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Discussion on" }).getByTestId("discussion-detail")).toContainText("0 of 60 turns used.");
 });
 
 test("a shown name: set from the roster, a refusal in the server's words, cleared again; @name in the composer names the handle", async ({ page }) => {

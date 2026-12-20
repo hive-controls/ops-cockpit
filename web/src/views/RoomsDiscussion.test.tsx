@@ -254,7 +254,7 @@ describe("with the fixture clock", () => {
       fake.rooms.get(REL)!.discussion = { until: NOW - minutes(5), away: NOW - minutes(20), turns: 12, ended: reason };
       roomsNet(fake, ROOMS_18_META);
       await openRoom();
-      expect(screen.getByTestId("discussion-state").textContent?.trim()).toBe(label);
+      expect(screen.getByTestId("discussion-state")).toHaveAccessibleName(label);
       const d = await details(user());
       expect(within(d).getByTestId("discussion-detail")).toHaveTextContent(text);
       expect(within(d).getByRole("button", { name: "Start a discussion…" })).toBeInTheDocument();

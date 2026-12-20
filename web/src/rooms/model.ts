@@ -517,15 +517,19 @@ const END_SHORT: Record<string, string> = {
 };
 
 /**
- * The discussion's one compact control, short enough for a phone's Send row: "Discussion until 11:00 PM · 3/60 turns",
- * or "Discussion ended: you were away". A phone shows it without its lead word ("Until 11:00 PM · 3/60 turns": the line
- * above says "Discussion on"), which stays in its accessible name; `wide` is what a wide screen adds: the time it ends
- * unless you write.
+ * The discussion's one compact control, short enough for a phone's Send row. `full` is what a wide screen shows and the
+ * control's accessible name: "Discussion until 11:00 PM · 3/60 turns · ends 10:45 PM unless you write", or "Discussion
+ * ended: you were away". `short` is what a phone shows, a part of the name ("Until 11:00 PM · 3/60 turns", "Ended: you
+ * were away": the line above says "Discussion on"); a phone cuts it short before it moves Send.
  */
-export function discussionLabel(v: DiscussionView, clock: (ms: number) => string = clockWords): { lead: string; rest: string; wide: string } {
-  if (!v.on) return { lead: "Discussion", rest: END_SHORT[v.reason] ? `ended: ${END_SHORT[v.reason]}` : "ended", wide: "" };
+export function discussionLabel(v: DiscussionView, clock: (ms: number) => string = clockWords): { full: string; short: string } {
+  if (!v.on) {
+    const why = END_SHORT[v.reason];
+    return { full: why ? `Discussion ended: ${why}` : "Discussion ended", short: why ? `Ended: ${why}` : "Ended" };
+  }
+  const turns = `${v.turnsUsed}/${RoomMaxDiscussionTurns} turns`;
   const away = v.awayAt !== undefined && v.awayAt < v.until ? ` · ends ${clock(v.awayAt)} unless you write` : "";
-  return { lead: "Discussion", rest: `until ${clock(v.until)} · ${v.turnsUsed}/${RoomMaxDiscussionTurns} turns`, wide: away };
+  return { full: `Discussion until ${clock(v.until)} · ${turns}${away}`, short: `Until ${clock(v.until)} · ${turns}` };
 }
 
 /** The next instant at which a running discussion ends by itself (its time or the owner's absence), after `now`. */

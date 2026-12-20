@@ -125,11 +125,16 @@ describe("a discussion's state as of a moment", () => {
   it("the compact control's words: the end and turns while on (the away time on a wide screen), the short reason after", () => {
     const clock = (ms: number) => `${(ms - T0) / MIN}m`;
     const on = discussionView(d({ turns_used: 12 }), T0)!;
-    expect(discussionLabel(on, clock)).toEqual({ lead: "Discussion", rest: "until 30m · 12/60 turns", wide: " · ends 15m unless you write" });
-    expect(discussionLabel(discussionView(d({ untilMin: 10, awayMin: 15 }), T0)!, clock)).toEqual({ lead: "Discussion", rest: "until 10m · 0/60 turns", wide: "" });
+    expect(discussionLabel(on, clock)).toEqual({ full: "Discussion until 30m · 12/60 turns · ends 15m unless you write", short: "Until 30m · 12/60 turns" });
+    expect(discussionLabel(discussionView(d({ untilMin: 10, awayMin: 15 }), T0)!, clock)).toEqual({ full: "Discussion until 10m · 0/60 turns", short: "Until 10m · 0/60 turns" });
     const short: Record<string, string> = { time: "time up", away: "you were away", turns: "60 turns", off: "turned off", paused: "room paused", closed: "room closed" };
-    for (const [reason, w] of Object.entries(short)) expect(discussionLabel(discussionView(d({ ended_reason: reason }), T0)!).rest).toBe(`ended: ${w}`);
-    expect(discussionLabel(discussionView(d({ ended_reason: "eclipse" }), T0)!).rest).toBe("ended");
+    for (const [reason, w] of Object.entries(short)) expect(discussionLabel(discussionView(d({ ended_reason: reason }), T0)!)).toEqual({ full: `Discussion ended: ${w}`, short: `Ended: ${w}` });
+    expect(discussionLabel(discussionView(d({ ended_reason: "eclipse" }), T0)!)).toEqual({ full: "Discussion ended", short: "Ended" });
+    // What a phone shows is a part of the control's name (the name is the wide text), so speech input still finds it.
+    for (const v of [on, discussionView(d({ ended_reason: "away" }), T0)!]) {
+      const { full, short } = discussionLabel(v, clock);
+      expect(full.toLowerCase()).toContain(short.toLowerCase());
+    }
   });
   it("the next instant it ends by itself: the earlier of until and away_at, none once ended", () => {
     expect(discussionNextEnd(d({ untilMin: 30, awayMin: 15 }), T0)).toBe(T0 + 15 * MIN);

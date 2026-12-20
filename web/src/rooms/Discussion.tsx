@@ -164,7 +164,7 @@ export function DiscussionStatus({ room, discussion, closed, paused }: Props) {
   const end = useOwnerAction(ownerActions.discuss, { done: () => "Discussion ended." });
   useAnnounceEnd(v);
   if (!v) return dialog === "start" ? layer(<DiscussDialog room={room} change={false} turnsUsed={0} onClose={() => setDialog(null)} />) : null;
-  const { lead, rest, wide } = discussionLabel(v);
+  const { full, short } = discussionLabel(v);
   return (
     <>
       <button
@@ -173,14 +173,12 @@ export function DiscussionStatus({ room, discussion, closed, paused }: Props) {
         data-testid="discussion-state"
         data-discussion={v.on ? "on" : `ended-${v.reason}`}
         aria-haspopup="dialog"
+        aria-label={full}
         onClick={() => setDialog("details")}
       >
         <Glyph name={v.on ? "live" : "info"} />
-        <span>
-          <span className="discussion-status__lead">{lead} </span>
-          <span className="discussion-status__rest">{rest}</span>
-          {wide ? <span className="discussion-status__wide">{wide}</span> : null}
-        </span>
+        <span className="discussion-status__full">{full}</span>
+        <span className="discussion-status__short">{short}</span>
       </button>
       {dialog === "details" ? layer(
         <Dialog title={v.on ? "Discussion on" : "Discussion ended"} onClose={() => setDialog(null)}>
