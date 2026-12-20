@@ -25,6 +25,7 @@ import (
 // roomSet is the facts deriveRoom needs for one room or for every room, loaded
 // together. Its turns are the effective ones.
 type roomSet struct {
+	now    time.Time                          // when the facts were read
 	active map[string]bool                    // a queued or running turn
 	failed map[string][]turnRow               // latest turns that failed and were not dismissed
 	asks   map[string][]cockpitapi.RoomPrompt // open asks, oldest first
@@ -34,7 +35,7 @@ type roomSet struct {
 // every room when room is "". It reads only the live and the failed turns, each by
 // the index made for it.
 func loadRoomSet(ctx context.Context, q queryer, now time.Time, room string) (roomSet, error) {
-	set := roomSet{active: map[string]bool{}, failed: map[string][]turnRow{}, asks: map[string][]cockpitapi.RoomPrompt{}}
+	set := roomSet{now: now, active: map[string]bool{}, failed: map[string][]turnRow{}, asks: map[string][]cockpitapi.RoomPrompt{}}
 	args := []any{}
 	// An ask to a room's lead is a prompt of the owner once it no longer waits
 	// with the lead, and an ask with an open forward never is (contract 1.7,
@@ -114,11 +115,12 @@ func membersOf(ctx context.Context, q queryer) (map[string][]cockpitapi.SeatInfo
 	return out, rows.Err()
 }
 
-// summary is the room as a list shows it.
+// summary is the room as a list shows it, with its latest discussion as it is at
+// the time the set was read (contract 1.8: an ended one too).
 func summary(x roomRow, members []cockpitapi.SeatInfo, set roomSet) cockpitapi.RoomSummary {
 	state, waiting, _ := deriveRoom(set.facts(x))
 	return cockpitapi.RoomSummary{ID: x.ID, Name: x.Name, Purpose: x.Purpose, State: state, Status: x.Status, WaitingReason: waiting,
-		MemberCount: len(members), Members: members, Lead: x.Lead}
+		MemberCount: len(members), Members: members, Lead: x.Lead, Discussion: discussionWire(x.Disc, set.now)}
 }
 
 // listRooms returns the rooms that match where (a condition on rooms_rooms, with

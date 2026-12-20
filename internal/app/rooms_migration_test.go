@@ -66,8 +66,8 @@ func TestRoomsMigrateAnExistingDatabase(t *testing.T) {
 				t.Errorf("pass %d: %s is at version %d, was %d", pass, owner, versions[owner], v)
 			}
 		}
-		if versions["rooms"] != 2 {
-			t.Errorf("pass %d: rooms is at version %d, want 2", pass, versions["rooms"])
+		if versions["rooms"] != 3 {
+			t.Errorf("pass %d: rooms is at version %d, want 3", pass, versions["rooms"])
 		}
 		var subject string
 		if err := db.QueryRow(`SELECT subject FROM bus_messages WHERE id = 'm-1'`).Scan(&subject); err != nil || subject != "kept" {

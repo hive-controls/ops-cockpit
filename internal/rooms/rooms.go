@@ -27,13 +27,25 @@
 //	GET  /v1/rooms/{id}          read     one room with its members, turns, prompts and budget
 //	GET  /v1/rooms/{id}/messages read     the transcript, paged
 //	POST /v1/rooms/request/confirm machine a seat confirming its own request: 403 (requests.go)
-//	POST /v1/rooms/owner/{action} admin or a human session: the eighteen actions of owner.go
+//	POST /v1/rooms/owner/{action} admin or a human session: the nineteen actions of owner.go
 //
 // The wire shapes are cockpitapi (contract 1.8); its doc comments are the rules
 // and this package follows them. Every route of the contract is served, and the
-// lane advertises "rooms", "rooms.owner", "rooms.invites", "rooms.alias" and
-// "rooms.all". It does not advertise "rooms.discussion": the owner action discuss
-// answers 404, as an owner action the server does not define does.
+// lane advertises "rooms", "rooms.owner", "rooms.invites", "rooms.alias",
+// "rooms.all" and "rooms.discussion".
+//
+// # Timed discussions (contract 1.8)
+//
+// Only a person signed in to the browser starts or extends a discussion (discuss
+// with minutes above 0; the admin token gets 403). While it is active, every
+// message in the room queues a turn for every other member that can answer, and a
+// seat's mention and the lead's turn from an ask spend no budget; each of these
+// counts once against the discussion's own limit of 60 turns (discussion.go). It
+// ends by its time, by 15 minutes without a word from the person, at 60 turns, or
+// by discuss 0, pause or close. An end by time or by absence is lazy: expireTurns,
+// which every write into a room calls first, stores it at the time it happened,
+// and every read derives it (rules.go: discussionState, lapse). Migration 0003 adds
+// the columns.
 //
 // # Aliases and @all (contract 1.8)
 //
@@ -151,7 +163,7 @@ import (
 
 // capabilities is what the lane advertises (see the package comment).
 var capabilities = []string{cockpitapi.CapabilityRooms, cockpitapi.CapabilityRoomsOwner, cockpitapi.CapabilityRoomsInvites,
-	cockpitapi.CapabilityRoomsAlias, cockpitapi.CapabilityRoomsAll}
+	cockpitapi.CapabilityRoomsAlias, cockpitapi.CapabilityRoomsAll, cockpitapi.CapabilityRoomsDiscussion}
 
 // Feature describes the rooms feature.
 func Feature() feature.Feature { return newFeature(time.Now) }

@@ -196,6 +196,12 @@ func claim(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects, machine,
 	if err != nil {
 		return false, err
 	}
+	// The discussions of the turns' rooms that ended by time or by absence are
+	// stored first (contract 1.8): the claim then cancels a plain discussion turn
+	// whose discussion ended (lapse) and never hands it out.
+	if err := settleDiscussions(ctx, tx, now, fx, "", turns); err != nil {
+		return false, err
+	}
 	if !fresh {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO rooms_relays (machine_id, epoch, last_claim_at, start_sessions, start_repos) VALUES (?, ?, ?, ?, ?)
 			ON CONFLICT (machine_id) DO UPDATE SET epoch = excluded.epoch, last_claim_at = excluded.last_claim_at,
@@ -285,15 +291,19 @@ func offer(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects, t turnRo
 	if t, err = loadTurn(ctx, tx, t.ID); err != nil || t.Status != cockpitapi.TurnRunning {
 		return cockpitapi.RelayTurn{}, false, err
 	}
+	prompt := wakePrompt(t.Room, seat.Handle, t.Trigger)
+	if t.Disc {
+		prompt = discussionPrompt(t.Room, seat.Handle, t.RoomDisc.Until)
+	}
 	return cockpitapi.RelayTurn{TurnID: t.ID, Room: t.Room, Handle: seat.Handle, Repo: seat.Repo, Runtime: seat.Runtime,
-		WakeKind: seat.WakeKind, WakeAddress: seat.WakeAddress, Lane: seat.Lane, Prompt: wakePrompt(t.Room, seat.Handle, t.Trigger),
-		Trigger: t.Trigger}, true, nil
+		WakeKind: seat.WakeKind, WakeAddress: seat.WakeAddress, Lane: seat.Lane, Prompt: prompt, Trigger: t.Trigger}, true, nil
 }
 
 // wakePrompt is what a woken seat is told. It carries no message text, only the
 // names the server made itself: a wake path never carries what a person or a seat
 // wrote, and the seat reads the room itself. A turn the owner forced says so and does
 // not offer to pass: the owner asked for an answer, whether or not anything is new.
+// A plain discussion turn has its own text (discussionPrompt).
 func wakePrompt(room, handle, trigger string) string {
 	head := "You were woken in the room \"" + room + "\" as @" + handle + ". "
 	if trigger == cockpitapi.TurnTriggerOwner {

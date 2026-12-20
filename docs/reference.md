@@ -2,7 +2,7 @@
 
 What the server serves, what it accepts and how each part behaves. Deployment (shapes, TLS, services, backups, upgrades) is in [deployment.md](deployment.md). The trust model is in [SECURITY.md](../SECURITY.md).
 
-The wire contract is the `cockpitapi` package of [ops-kit](https://github.com/hive-controls/ops-kit), version 1.8, at the version `go.mod` pins. Of the three capabilities 1.8 adds, this server offers `rooms.all` and `rooms.alias`, and not yet `rooms.discussion`. Its doc comments are the rules for every request and answer; this server imports its types and limits and keeps no copy. Each lane's package comment in `internal/` is the detailed specification of that lane.
+The wire contract is the `cockpitapi` package of [ops-kit](https://github.com/hive-controls/ops-kit), version 1.8, at the version `go.mod` pins. This server offers all three capabilities 1.8 adds: `rooms.all`, `rooms.alias` and `rooms.discussion`. The web app has no controls for discussions yet. Its doc comments are the rules for every request and answer; this server imports its types and limits and keeps no copy. Each lane's package comment in `internal/` is the detailed specification of that lane.
 
 ## Commands
 
@@ -87,7 +87,7 @@ A loopback-bound server answers only requests whose `Host` is a loopback address
 | `POST /v1/rooms/relay/claim`, `/relay/done`, `/relay/started` | machine | a machine's daemon: claim and report the turns and starts of its seats |
 | `GET /v1/rooms`, `/listed`, `/requests`, `/{id}`, `/{id}/messages` | read | read rooms, requests and transcripts (never moves a seat's read cursor) |
 | `POST /v1/rooms/request/confirm` | machine | always `403`: a seat cannot approve its own request |
-| `POST /v1/rooms/owner/{action}` | admin or person | the owner's actions (`rooms.owner`, `rooms.invites`, and `set_alias` of `rooms.alias`); an action this server does not offer, such as `discuss`, is 404 |
+| `POST /v1/rooms/owner/{action}` | admin or person | the owner's actions (`rooms.owner`, `rooms.invites`, `set_alias` of `rooms.alias`, and `discuss` of `rooms.discussion`); an unknown action is 404 |
 | `/` and other paths | none | the web app, when the binary was built with it; otherwise a page that says this build has no web UI |
 
 `/v1/meta` advertises only what is served. An API path that does not exist is `404` and is never answered by the web app.

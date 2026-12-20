@@ -243,7 +243,8 @@ type mentionResult struct {
 // startTurns runs queueTurn for each target of a message, at most
 // cockpitapi.RoomMaxMentions of them; the rest are ignored and a system line
 // says so. A seat whose turn was queued is reported in fx, to wake its waiter or
-// its relay.
+// its relay. A seat's mention turn is free while the room's discussion is active
+// (contract 1.8: queueTurn decides it turn by turn).
 func startTurns(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects, room string, plan mentionPlan, seq int, byOwner bool) (mentionResult, error) {
 	var res mentionResult
 	for i, u := range plan.Unknown {
@@ -265,7 +266,7 @@ func startTurns(ctx context.Context, tx *sql.Tx, now time.Time, fx *effects, roo
 			res.Notes = append(res.Notes, line)
 			break
 		}
-		q, err := queueTurn(ctx, tx, now, queueIn{Room: room, Seat: h, Trigger: cockpitapi.TurnTriggerMention, TriggerSeq: seq, ByOwner: byOwner})
+		q, err := queueTurn(ctx, tx, now, fx, queueIn{Room: room, Seat: h, Trigger: cockpitapi.TurnTriggerMention, TriggerSeq: seq, ByOwner: byOwner, Free: !byOwner})
 		if err != nil {
 			return res, err
 		}
