@@ -22,6 +22,18 @@ describe("parsePayload", () => {
     expect(parsePayload(test())).toEqual({ kind: "test", receipt: { sid: SID, n: 1, ack: ACK } });
   });
 
+  it("reads a payload of up to 4,096 characters, and nothing longer", () => {
+    const at = (len: number) => approval() + " ".repeat(len - approval().length);
+    expect(parsePayload(at(4096))).toMatchObject({ kind: "approval", rid: RID });
+    expect(parsePayload(at(4097))).toEqual({ kind: "unreadable" });
+  });
+
+  it("a __proto__ key (only raw text can carry one) makes the payload unreadable", () => {
+    const proto = `{"__proto__":1,"v":1,"kind":"test","sid":"${SID}","n":1,"ack":"${ACK}"}`;
+    expect(parsePayload(proto)).toEqual({ kind: "unreadable" });
+    expect(parsePayload(`{"v":1,"kind":"approval","rid":"${RID}","exp":"2026-12-21T09:15:00Z","sid":"${SID}","n":1,"ack":"${ACK}","__proto__":{"mid":"M1"}}`)).toEqual({ kind: "unreadable" });
+  });
+
   it.each([
     ["no data", null],
     ["empty", ""],
@@ -106,6 +118,7 @@ describe("notificationFor", () => {
       expect(first).toBe(`${TEXT.approvalBody} Expires at T${EXP}.`);
       expect(second).toBe(`From machine: ${mid}`);
       expect(rest).toEqual([]);
+      expect(n.options.tag).toBe(`approval:${RID}`); // the request's id, never the machine's
     }
   });
 
@@ -129,6 +142,16 @@ describe("notificationFor", () => {
     for (const a of allowed) rest = rest.replace(a, "");
     expect(rest).toBe("");
     for (const v of [RID, SID, ACK, "9007199254740991"]) expect(shown).not.toContain(v);
+  });
+
+  // No action buttons and no other option (requireInteraction, renotify, image, silent): a push can never look like an
+  // approval, and a tap only opens the view.
+  it.each<[string, string | null, string[]]>([
+    ["approval", approval({ mid: "M1" }), ["body", "data", "icon", "tag"]],
+    ["test", test(), ["body", "data", "icon", "tag"]],
+    ["unreadable", "Approve now", ["body", "data", "icon"]],
+  ])("the %s notification carries exactly its own options", (_kind, text, keys) => {
+    expect(Object.keys(notificationFor(parsePayload(text), fixed).options).sort()).toEqual(keys);
   });
 
   it("formats the expiry as hours and minutes in the given zone", () => {

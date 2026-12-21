@@ -347,6 +347,10 @@ test.describe("the panel against the real server (the browser's push parts are a
     await expect(stateLine(page)).toHaveText(/^The last notification to this device failed at \d{1,2}:\d{2}.*: the push service could not be reached\.$/);
     // Focus went to the state, and the next controls are the panel's buttons, in order.
     await expect(stateLine(page)).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(panel(page).getByRole("button", { name: "Send a test" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(panel(page).getByRole("button", { name: "Turn off on this device" })).toBeFocused();
     // "Send a test" within 30 seconds of the device's creation: the server's 429, said with its wait.
     await panel(page).getByRole("button", { name: "Send a test" }).click();
     await expect(panel(page).getByRole("status")).toHaveText(/^No test can be sent now\. Try again in \d+ seconds\.$/);

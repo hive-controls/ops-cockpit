@@ -15,6 +15,8 @@ export interface FakePushOptions {
   /** subscribe() rejects with this DOMException name, and the permission becomes `deniedOnFail`. */
   subscribeFails?: string;
   deniedOnFail?: boolean;
+  /** unsubscribe() rejects with an error of this name, and the browser keeps the subscription. */
+  unsubscribeFails?: string;
   /** Notifications the worker showed and the page can list. */
   shown?: unknown[];
   /** The page is on an iPhone without a Home Screen app: no PushManager, no Notification. */
@@ -45,6 +47,8 @@ export function installFakePush(o: FakePushOptions = {}) {
     }
     unsubscribe = vi.fn(async () => {
       events.push("unsubscribe");
+      // An Error with the DOMException's name: in a browser a DOMException is an Error, in jsdom it is not.
+      if (o.unsubscribeFails) throw Object.assign(new Error("refused"), { name: o.unsubscribeFails });
       if (current === this) current = null;
       return true;
     });

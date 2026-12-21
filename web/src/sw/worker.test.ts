@@ -68,6 +68,27 @@ describe("the push handler", () => {
     expect(f.posts[0]!.init.credentials).toBe("omit"); // the receipt is its own proof: no cookie goes with it
   });
 
+  it("the push event waits for the receipt: a browser may stop the worker once the event's promise settles", async () => {
+    const f = fakeScope();
+    let answer!: (r: Response) => void;
+    vi.mocked(f.scope.fetch).mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    let held: Promise<unknown> | undefined;
+    f.handlers.get("push")!({ data: { text: () => payload }, waitUntil: (x: Promise<unknown>) => (held = x) });
+    let settled = false;
+    void held!.then(() => (settled = true));
+    await vi.waitFor(() => expect(f.scope.fetch).toHaveBeenCalledOnce());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(settled).toBe(false); // the receipt is out, and the event still holds the worker
+    answer(new Response(null, { status: 204 }));
+    await held;
+    expect(settled).toBe(true);
+  });
+
   it("a receipt that fails does not touch the notification, and the handler still ends cleanly", async () => {
     const f = fakeScope({ fetchFails: true });
     await expect(f.push(payload)).resolves.toBeUndefined();

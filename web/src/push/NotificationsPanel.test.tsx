@@ -43,6 +43,8 @@ interface ServerOpts {
   put?: Reply;
   test?: Reply;
   meta?: unknown;
+  /** The pending list cannot be read. */
+  approvalsFail?: boolean;
 }
 
 /** A fake server: meta with approvals, the approvals lists, and the web push routes over an in-memory device table. */
@@ -70,6 +72,7 @@ function server(o: ServerOpts = {}) {
     (c) => {
       const path = c.url.split("?")[0]!;
       if (c.method === "GET" && path === "/v1/approvals") {
+        if (o.approvalsFail) return { status: 500, json: { error: "the store could not be read" } };
         const st = new URL(c.url, "http://x").searchParams.get("state");
         return { json: { approvals: (o.approvals ?? []).filter((a) => (st === "pending" ? a.state === "pending" : a.state !== "pending")) } };
       }
@@ -254,7 +257,7 @@ describe("Send a test", () => {
   it("asks the server for a test push to this device, then waits 30 seconds before offering it again", async () => {
     const { net, button } = await ready();
     await userEvent.click(button());
-    await waitFor(() => expect(within(panel()).getByRole("status")).toHaveTextContent("A test was handed to the push service."));
+    await waitFor(() => expect(within(panel()).getByRole("status")).toHaveTextContent("The server queued a test notification. What happened to it appears above."));
     expect(pushCalls(net.calls)).toContain(`POST /v1/web-push/subscription/${ID("a")}/test`);
     expect(net.calls.find((c) => c.url.endsWith("/test"))!.body).toBe("{}");
     expect(button()).toBeDisabled();
@@ -299,17 +302,57 @@ describe("turning off and removing", () => {
 
   it("lists the other devices with their state in words, and Remove deletes that one", async () => {
     fake({ existingKey: SERVER_KEY, permission: "granted" });
+    const first = dev({ id: ID("6"), host: "push.example.org", state: "live", last_delivered_at: "2026-12-21T08:30:00Z" });
     const other = dev({ id: ID("7"), host: "push.example.com", state: "present-inert", last_failure: "refused", last_attempt_at: "2026-12-21T08:00:00Z" });
-    const { net } = server({ others: [other] });
+    const { net, table } = server({ others: [first, other] });
     renderApp("/approvals");
     await showsState("waiting");
-    const heading = await within(panel()).findByRole("heading", { name: "Other devices: 1" });
-    const item = within(heading.parentElement!).getByRole("listitem");
+    const heading = await within(panel()).findByRole("heading", { name: "Other devices: 2" });
+    const item = within(heading.parentElement!).getAllByRole("listitem")[1]!;
     expect(item).toHaveTextContent("push.example.com");
     expect(item).toHaveTextContent(/Failing: the push service refused it at/);
+    // The second device's own Remove removes the second device, not the first.
     await userEvent.click(within(item).getByRole("button", { name: /^Remove the device at push.example.com, added / }));
+    await within(panel()).findByRole("heading", { name: "Other devices: 1" });
+    expect(pushCalls(net.calls).filter((c) => c.startsWith("DELETE"))).toEqual([`DELETE /v1/web-push/subscription/${ID("7")}`]);
+    expect([...table.keys()].sort()).toEqual([ID("6"), ID("a")]);
+  });
+
+  it("Turn off on a device the server no longer holds (its DELETE answers 404) still ends off, with the browser unsubscribed", async () => {
+    const p = fake();
+    const { table } = server();
+    renderApp("/approvals");
+    await showsState("off");
+    await userEvent.click(within(panel()).getByRole("button", { name: "Turn on notifications" }));
+    await showsState("waiting");
+    table.delete(ID("a")); // removed from another device
+    await waitFor(() => expect(stateLine().dataset.pushState).toBe("gone"), { timeout: 6000 });
+    await userEvent.click(within(panel()).getByRole("button", { name: "Turn off on this device" }));
+    await showsState("off", "Notifications are off on this device.");
+    expect(p.events.slice(-1)).toEqual(["unsubscribe"]);
+    expect(p.subscription).toBeNull();
+  }, 15_000); // the device list refetches every 2 seconds after a tap
+
+  it("when the server forgot the device but the browser kept its subscription, the note says exactly that", async () => {
+    fake({ existingKey: SERVER_KEY, permission: "granted", unsubscribeFails: "InvalidStateError" });
+    const { table } = server();
+    renderApp("/approvals");
+    await showsState("waiting");
+    await userEvent.click(within(panel()).getByRole("button", { name: "Turn off on this device" }));
+    await waitFor(() =>
+      expect(within(panel()).getByRole("status")).toHaveTextContent("The server no longer sends to this device, but the browser kept its subscription: the browser reported InvalidStateError."),
+    );
+    expect(table.size).toBe(0);
+  });
+
+  it("this browser's own device is never listed among the other devices, also when its PUT failed", async () => {
+    window.localStorage.setItem("cockpit.webpush.device", ID("a"));
+    fake({ existingKey: SERVER_KEY, permission: "granted" });
+    server({ others: [dev()], put: { status: 500, json: { error: "boom" } } });
+    renderApp("/approvals");
+    await showsState("not-stored");
     await within(panel()).findByRole("heading", { name: "Other devices: 0" });
-    expect(pushCalls(net.calls)).toContain(`DELETE /v1/web-push/subscription/${ID("7")}`);
+    expect(within(panel()).queryByRole("button", { name: /^Remove the device at push.invalid/ })).toBeNull();
   });
 });
 
@@ -322,6 +365,16 @@ describe("the notifications the page closes, and the tap", () => {
     await waitFor(() => expect(p.shown[1]!.close).toHaveBeenCalledOnce());
     expect(p.shown[0]!.close).not.toHaveBeenCalled();
     expect(p.shown[2]!.close).not.toHaveBeenCalled();
+  });
+
+  it("a pending list that could not be read closes no notification", async () => {
+    const p = fake({ permission: "granted", shown: [{ kind: "approval", rid: ID("1") }, { kind: "approval", rid: ID("2") }] });
+    const { net } = server({ approvalsFail: true });
+    renderApp("/approvals");
+    await showsState("off");
+    await waitFor(() => expect(net.calls.some((c) => c.url.startsWith("/v1/approvals?") && c.url.includes("state=pending"))).toBe(true));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(p.shown.map((n) => n.close.mock.calls.length)).toEqual([0, 0]);
   });
 
   it("the worker's message brings up the Approvals view, and nothing else does", async () => {

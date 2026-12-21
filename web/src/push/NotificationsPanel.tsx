@@ -171,7 +171,9 @@ export function NotificationsPanel({ waiting }: { waiting: ReadonlySet<string> |
   });
   const { text, actions } = panelText(state, hhmm);
   const glyph = glyphOf(state);
-  const others = listed?.filter((d) => d.id !== thisDevice?.id);
+  // This browser's own device, also while its PUT is out or after it failed (the id it stored last time).
+  const ownId = getPushDevice();
+  const others = listed?.filter((d) => d.id !== thisDevice?.id && d.id !== ownId);
 
   const settle = (focus: boolean) => {
     setBusy(undefined);
@@ -212,7 +214,7 @@ export function NotificationsPanel({ waiting }: { waiting: ReadonlySet<string> |
         setDevice({ d, at: Date.now() });
         setFastUntil(Date.now() + 30_000);
         setTestWait(Date.now() + 30_000);
-        setNote("A test was handed to the push service. What happened to it appears above.");
+        setNote("The server queued a test notification. What happened to it appears above.");
         void qc.invalidateQueries({ queryKey: devicesKey });
         settle(false);
       },
@@ -238,9 +240,16 @@ export function NotificationsPanel({ waiting }: { waiting: ReadonlySet<string> |
       const id = thisDevice?.id ?? getPushDevice();
       try {
         if (id) await removeDevice(id).catch((e: unknown) => (e instanceof ApiError && e.status === 404 ? undefined : Promise.reject(e)));
-        if (sub) await unsubscribe(sub);
       } catch (e) {
         setNote(`Notifications were not turned off: ${why(e)}.`);
+        return settle(false);
+      }
+      try {
+        if (sub) await unsubscribe(sub);
+      } catch (e) {
+        // The server forgot the device: a second tap finds it gone (404) and tries the browser again.
+        void qc.invalidateQueries({ queryKey: devicesKey });
+        setNote(`The server no longer sends to this device, but the browser kept its subscription: ${why(e)}.`);
         return settle(false);
       }
       setPushDevice(undefined);
