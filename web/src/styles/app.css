@@ -101,6 +101,10 @@
   .chip { display: inline-flex; align-items: center; gap: 0.35em; padding: 0.1em 0.55em; border: 1px solid currentColor; border-radius: 0.9em; font-size: 0.8125rem; font-weight: 600; line-height: 1.4; background: var(--surface-elevated); max-width: 100%; min-width: 0; overflow-wrap: anywhere; }
   .chip__word { min-width: 0; }
   .chip .glyph { width: 1rem; height: 1rem; }
+  /* The live chip's word: every word it can show in one cell, the others unseen, so it is as wide as the widest. */
+  .live-word { display: inline-grid; }
+  .live-word > span { grid-area: 1 / 1; }
+  .live-word__spare { visibility: hidden; }
   .chip--live { color: var(--state-live); }
   .chip--armed { color: var(--state-armed); }
   .chip--inert { color: var(--state-inert); }
@@ -171,7 +175,8 @@
   kbd { border: 1px solid var(--border-control); border-radius: var(--radius-control); padding: 0 var(--space-1); background: var(--surface-base); }
 
   /* Segment nav */
-  .segment { display: inline-flex; border: 1px solid var(--border-control); border-radius: var(--radius-control); overflow: hidden; }
+  /* With large text the two halves go onto two lines rather than make the page wider than the screen. */
+  .segment { display: inline-flex; flex-wrap: wrap; max-width: 100%; border: 1px solid var(--border-control); border-radius: var(--radius-control); overflow: hidden; }
   .segment a { display: inline-flex; align-items: center; min-height: var(--target-min); padding: var(--space-1) var(--space-4); text-decoration: none; color: var(--text-primary); }
   .segment a + a { border-left: 1px solid var(--border-control); }
   .segment a[aria-current="page"] { background: var(--accent-interactive); color: var(--accent-on); font-weight: 600; }
@@ -201,7 +206,8 @@
   /* Board: table on wide screens, cards on phones. The same facts either way. */
   .cards { display: none; flex-direction: column; gap: var(--space-3); }
   .card { padding: var(--space-3); border: 1px solid var(--border-control); border-radius: var(--radius-card); background: var(--surface-elevated); display: flex; flex-direction: column; gap: var(--space-2); }
-  .card__fields { display: grid; grid-template-columns: minmax(5rem, max-content) minmax(0, 1fr); gap: var(--space-2) var(--space-3); }
+  /* The labels' column is as wide as its labels up to 40 % of the card, so with large text the values keep room. */
+  .card__fields { display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); gap: var(--space-2) var(--space-3); }
   .card__fields dt { color: var(--text-secondary); font-size: 0.875rem; overflow-wrap: anywhere; }
   .card__fields dd { min-width: 0; overflow-wrap: anywhere; }
   .card { min-width: 0; }
@@ -241,7 +247,7 @@
   /* Every select. Safari on macOS sets the height (23 px measured) and padding of both native looks, menulist and
      menulist-button, itself, whatever this sheet says; so no native look, and the arrow is drawn as two triangles. */
   select {
-    appearance: none; min-height: 2.5rem; padding: var(--space-1) 2.25rem var(--space-1) var(--space-3);
+    appearance: none; min-height: 2.5rem; max-width: 100%; padding: var(--space-1) 2.25rem var(--space-1) var(--space-3);
     border: 1px solid var(--border-control); border-radius: var(--radius-control);
     background:
       linear-gradient(45deg, transparent 50%, currentcolor 50%) right 1.1rem center / 0.35rem 0.35rem no-repeat,
@@ -292,6 +298,9 @@
   .terminal__row { display: flex; gap: var(--space-2); align-items: stretch; }
   .terminal__code { flex: 1; min-width: 0; padding: var(--space-2) var(--space-3); background: var(--surface-base); border: 1px solid var(--border-control); border-radius: var(--radius-control); overflow-x: auto; white-space: pre; }
   /* Rooms (UI spec 7): three columns on a wide screen, the seats as a slide-over on a tablet, tabs on a phone. */
+  /* A room's composer sits on the phone's nav; with the shell tight it follows the nav's measured height (useShellFit). */
+  .rooms { --bottom-nav: 3.75rem; }
+  .shell[data-fit="tight"] .rooms { --bottom-nav: var(--shell-nav); }
   .rooms__grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); align-items: start; }
   .rooms__main, .rooms__list, .rooms__seats { min-width: 0; }
   .rooms__tabs ul { display: flex; border: 1px solid var(--border-control); border-radius: var(--radius-control); overflow: hidden; margin-bottom: var(--space-3); }
@@ -388,7 +397,7 @@
   .briefing__body { padding-bottom: var(--space-3); display: flex; flex-direction: column; gap: var(--space-2); }
   .jump { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
   .filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); }
-  .field--inline { flex-direction: row; align-items: center; gap: var(--space-2); }
+  .field--inline { flex-direction: row; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; max-width: 100%; }
   .field--inline label { font-weight: 400; }
 
   /* The transcript */
@@ -427,7 +436,7 @@
 
   /* The dock: prompt navigator and composer, always in reach */
   .dock { position: sticky; bottom: 0; z-index: 4; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2) 0 var(--space-2); background: var(--surface-base); border-top: 1px solid var(--border-control); }
-  @media (max-width: 767px) { .dock { bottom: var(--shell-nav); } }
+  @media (max-width: 767px) { .dock { bottom: var(--bottom-nav); } }
   .dock__note { padding: var(--space-3); border: 1px dashed var(--border-control); border-radius: var(--radius-control); display: flex; gap: var(--space-2); align-items: center; }
   .navigator { display: flex; align-items: center; gap: var(--space-2); }
   .navigator__words { font-weight: 600; }

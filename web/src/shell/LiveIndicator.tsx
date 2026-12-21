@@ -18,6 +18,9 @@ export function shortWord(s: LiveSnapshot): string {
   return s.state === "paused" ? "Paused" : stateWord(s);
 }
 
+/** Every word the chip can show: it is as wide as the widest, so the header's rows never depend on which one it shows. */
+const SHORT_WORDS = ["Live", "Connecting", "Offline", "Paused"];
+
 /** Header indicator: glyph and word, with a popover of detail and Reconnect now. */
 export function LiveIndicator() {
   const live = useLive();
@@ -34,7 +37,19 @@ export function LiveIndicator() {
     <div className="popover-host">
       <button type="button" className="btn btn--quiet live-indicator" aria-expanded={open} aria-controls="live-popover" onClick={() => setOpen((o) => !o)}>
         <Chip tone={tone} glyph={glyph}>
-          {shortWord(s)}
+          <span className="live-word">
+            {SHORT_WORDS.map((w) =>
+              w === shortWord(s) ? (
+                <span key={w} className="live-word__now">
+                  {w}
+                </span>
+              ) : (
+                <span key={w} className="live-word__spare" aria-hidden="true">
+                  {w}
+                </span>
+              ),
+            )}
+          </span>
         </Chip>
         <span className="visually-hidden"> — details</span>
       </button>
