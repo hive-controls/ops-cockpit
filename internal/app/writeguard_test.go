@@ -19,7 +19,7 @@ import (
 
 // laneDirs are the packages that serve routes and so may write to the
 // database: each is held to the one write gate (store.Writes).
-var laneDirs = []string{"bus", "memory", "nodes", "rooms", "session", "stream"}
+var laneDirs = []string{"bus", "memory", "nodes", "rooms", "session", "stream", "webpush"}
 
 // unguardedUses are the only places that may call (*store.DB).Unguarded, with
 // the reason: each runs outside a request of the running server (an operator
@@ -35,6 +35,7 @@ var unguardedUses = map[string]string{
 	"session/secrets.go:checkPepper":              "start-up, before the server serves",
 	"session/sessions.go:endOtherSecretsSessions": "start-up, before the server serves",
 	"nodes/store.go:Forget":                       "ops-cockpit nodes forget",
+	"webpush/store.go:Forget":                     "ops-cockpit web-push forget",
 }
 
 // openers are the only places that may open the database file: the server opens

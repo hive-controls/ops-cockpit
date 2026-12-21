@@ -25,6 +25,7 @@ import (
 	"github.com/hive-controls/ops-cockpit/internal/session"
 	"github.com/hive-controls/ops-cockpit/internal/store"
 	"github.com/hive-controls/ops-cockpit/internal/stream"
+	"github.com/hive-controls/ops-cockpit/internal/webpush"
 	"github.com/hive-controls/ops-kit/cockpitapi"
 )
 
@@ -175,7 +176,7 @@ func TestApprovalsMigrateAnExistingDatabase(t *testing.T) {
 	dir := t.TempDir()
 	cfg := config.Config{Mode: cockpitapi.MetaModeFleet, DataDir: dir, PublicOrigin: "http://127.0.0.1:8740",
 		SessionIdleTimeout: config.DefaultSessionIdleTimeout, SessionMaxLifetime: config.DefaultSessionMaxLifetime}
-	all := features(cfg, stream.New(), session.New(cfg))
+	all := features(cfg, stream.New(), session.New(cfg), webpush.New(cfg, nil))
 	var before []feature.Feature
 	for _, f := range all {
 		if f.Name != "approvals" {
@@ -313,7 +314,7 @@ func TestAdminTokenCannotManageMachinesOverHTTP(t *testing.T) {
 	cfg := config.Config{Mode: cockpitapi.MetaModeFleet, DataDir: dir, PublicOrigin: "http://127.0.0.1:8740",
 		SessionIdleTimeout: config.DefaultSessionIdleTimeout, SessionMaxLifetime: config.DefaultSessionMaxLifetime, Approvals: true}
 	st, sess := stream.New(), session.New(cfg)
-	feats := features(cfg, st, sess)
+	feats := features(cfg, st, sess, webpush.New(cfg, nil))
 	db, err := openStore(context.Background(), dir, feats, quiet, true)
 	if err != nil {
 		t.Fatal(err)
@@ -323,7 +324,7 @@ func TestAdminTokenCannotManageMachinesOverHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(sess.Close)
-	deps := newDeps(cfg, quiet, db, auth.Chain{}, st, sess)
+	deps := newDeps(cfg, quiet, db, auth.Chain{}, st, sess, nil)
 	base, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	deps.BaseContext = base

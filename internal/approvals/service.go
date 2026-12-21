@@ -24,6 +24,7 @@ type service struct {
 	log    *slog.Logger
 	pub    feature.Publisher
 	tokens feature.MachineTokens // nil: every machine id counts as holding a token
+	notify feature.Notifier      // nil: no one is told that a request waits
 	now    func() time.Time
 }
 
@@ -31,7 +32,7 @@ func newService(d feature.Deps, now func() time.Time) *service {
 	if d.DB == nil {
 		panic("approvals: Register without a database")
 	}
-	s := &service{db: d.DB, log: d.Logger, pub: d.Publisher, tokens: d.MachineTokens, now: func() time.Time { return now().UTC() }}
+	s := &service{db: d.DB, log: d.Logger, pub: d.Publisher, tokens: d.MachineTokens, notify: d.Notifier, now: func() time.Time { return now().UTC() }}
 	if s.log == nil {
 		s.log = slog.Default()
 	}
@@ -208,4 +209,19 @@ func notFound() *refusal { return refuse(http.StatusNotFound, "not found", "") }
 // publish sends the one wake event of this lane.
 func (s *service) publish(requestID string) {
 	s.pub.Publish(cockpitapi.StreamEventApprovals, requestID)
+}
+
+// notifyMinLife is how much of a request's pending life must be left for the
+// notifier to be told: a request about to expire is not worth a push.
+const notifyMinLife = 5 * time.Second
+
+// notifyWaiting tells the notifier (web push) that a newly stored request
+// waits: only a machine's upload, pending, with more than notifyMinLife of
+// its life left. until is the end of that life.
+func (s *service) notifyWaiting(a cockpitapi.Approval, until, now time.Time) {
+	if s.notify == nil || a.Uploader != cockpitapi.ApprovalUploaderMachine || a.State != cockpitapi.ApprovalStatePending ||
+		until.Sub(now) <= notifyMinLife {
+		return
+	}
+	s.notify.ApprovalWaiting(a.RequestID, a.MachineID, until)
 }

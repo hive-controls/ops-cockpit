@@ -10,6 +10,7 @@ The wire contract is the `cockpitapi` package of [ops-kit](https://github.com/hi
 ops-cockpit serve      serve the HTTP API and the web app (ops-cockpit serve -h lists every flag; the variables are in the tables below)
 ops-cockpit token      issue, list and revoke per-machine tokens
 ops-cockpit nodes      forget a machine's stored inventory
+ops-cockpit web-push   list the browsers subscribed to web push, and forget one or all ("Web push" below)
 ops-cockpit backup     write a consistent copy of the database while the server runs
 ops-cockpit prune      count old data by the retention ages; remove it with --yes
 ops-cockpit import     check an export file of memory or bus rows; write it with --apply ("Import" below)
@@ -34,6 +35,8 @@ Each setting comes from its flag, then its environment variable, then the defaul
 | `--session-max-lifetime` | `OPS_COCKPIT_SESSION_MAX_LIFETIME` | `12h` |
 | `--retain-bus-days`, `--retain-memory-days`, `--retain-rooms-days` | `OPS_COCKPIT_RETAIN_BUS_DAYS`, `OPS_COCKPIT_RETAIN_MEMORY_DAYS`, `OPS_COCKPIT_RETAIN_ROOMS_DAYS` | `0` (off: kept for ever); else 7 to 3650 days ([deployment.md](deployment.md#retention)) |
 | `--approvals` | `OPS_COCKPIT_APPROVALS` | `false`; on, it needs `--public-origin` set explicitly ([Phone approval](#phone-approval)) |
+| `--web-push` | `OPS_COCKPIT_WEB_PUSH` | `false`; on, it needs `--approvals` ([Web push](#web-push)) |
+| `--web-push-contact` | `OPS_COCKPIT_WEB_PUSH_CONTACT` | the public origin; must be an `https:` URL or a `mailto:` address with `@` ([Web push](#web-push)) |
 
 ### Secrets
 
@@ -98,6 +101,10 @@ A loopback-bound server answers only requests whose `Host` is a loopback address
 | `POST /v1/approvals/{id}/status` | machine | the request's own machine reports what it did |
 | `POST /v1/approval-enrolments`, `GET /v1/approval-enrolments/{id}` | machine / read | a passkey enrolment intent, and reading it |
 | `POST /v1/approval-enrolments/{id}/complete` | person only | the new passkey and its proof |
+| `GET /v1/web-push/key` | read | the server's web push key (only with `--web-push`) |
+| `PUT /v1/web-push/subscription`, `POST /v1/web-push/devices` | person only | store this browser's subscription; list every device |
+| `POST /v1/web-push/subscription/{id}/test`, `DELETE /v1/web-push/subscription/{id}` | person only | a test push to one device; remove one device |
+| `POST /v1/web-push/ack` | none | a device's delivery receipt; always `204` |
 | `/` and other paths | none | the web app, when the binary was built with it; otherwise a page that says this build has no web UI |
 
 `/v1/meta` advertises only what is served. An API path that does not exist is `404` and is never answered by the web app.
@@ -222,9 +229,24 @@ Contract 1.9 lets a person approve a guarded command on a phone with a passkey (
 - **Passkey hints (1.10).** Every upload must carry `rp_id` and `credential_ids`, the values the phone page passes to `navigator.credentials.get`. They are stored and returned as sent, the ids in the order sent, and a retry must match them. The server compares them with nothing. A request stored before 1.10 (only test data can exist) reads with `rp_id` `""` and `credential_ids` `[]`, which a 1.10 upload cannot carry.
 - **Retention:** none. Requests and enrolments are never deleted.
 
+## Web push
+
+With web push on, the server tells the owner's browsers that a request is waiting, so a phone can show it on its lock screen. `internal/webpush`'s package comment is the reference. The browser side (the service worker and the page's panel) is not in this version yet.
+
+- **Off by default.** `--web-push` (or `OPS_COCKPIT_WEB_PUSH=true`) turns it on, and it needs `--approvals`: the server refuses to start without it. Off, every `/v1/web-push/` path answers `404` like an unknown route, the server derives no key and makes no outbound connection. On, it is the only part of the server that connects out: to the push service each browser chose, on port 443.
+- **When it sends.** Once for each new request a machine uploads with its own token that is stored pending with more than 5 seconds of its life left, to every subscribed device. Never for an upload with the admin token, a retry of an upload, an answer, a machine's status report or an expiry. A new device gets one test push, unless the server has queued 10 test pushes in the last minute: then the device is still stored and answered `201`, gets no test push (it reads `present-inert`), and the log has one line. A push expires when its request does (a test after 60 seconds).
+- **What it carries.** A push is encrypted for the browser (RFC 8291) and padded to one size. It carries the request id, when the request stops waiting, the machine id (at most 40 characters, and only if it passes the server's machine id rule) and a receipt, and nothing else of the request: no command, repository, folder, approval code or label. The lock screen can show the machine id.
+- **What it stores.** Per device: the endpoint the browser gave, its two keys, the server key it was made with, when it was added, and the state of the last message (when it started, the push service's status, the failure kind, when it was accepted and when the device confirmed it). At most 10 devices; the 11th is `409`. A device is not tied to a sign-in. It ends when the browser removes it, `ops-cockpit web-push forget` removes it, the push service answers `404` or `410`, or the server key changes.
+- **The server key** is derived from the session key, so it has no file of its own: back up and restore the session key, and a new session key means every device must turn notifications on again. At start the server removes every device made with another key.
+- **Contact.** Each push names `--web-push-contact` to the push service (RFC 8292). Its default is the public origin, which a push service then learns. An `http` origin (loopback) is not a valid contact, so set one there.
+- **State of a device**, in the devices list (which shows `state` and `last_failure`, not the push service's HTTP status; `ops-cockpit web-push list` and the log show that): `present-inert` (no message has worked yet, or the last one failed: `unreachable`, `refused`, `auth`, `too-large` or `rate-limited`), `armed` (the push service accepted the latest message) or `live` (the device confirmed the latest message with its receipt). Why a connection failed is in the server's log only, so the routes cannot be used to tell whether a name exists on the server's network.
+- **Limits.** The subscription body is at most 4 KiB, the devices and test bodies 256 bytes, a receipt 256 bytes; a longer body is `413`. The endpoint is at most 2,048 bytes. One test push per device every 30 seconds, and 10 test pushes a minute for the whole server, new devices and the test route together, in a sliding window (`429` with `Retry-After`); approval pushes are not counted. At most 32 notices wait to be sent; one more is dropped with a warning in the log.
+- **The outbound rule.** The endpoint must be an `https` URL on port 443 whose host is a DNS name, with no user info and no fragment; anything else is `400`, and the answer never repeats the endpoint. When the server connects, it refuses any address that is not public unicast (loopback, private, shared, link-local, unique-local, multicast, documentation and other reserved ranges, also inside IPv4-mapped, NAT64, 6to4 and ISATAP forms), and any address of the server's own interfaces or inside an interface's network (the log names that cause `own network`, and warns when an interface's network is wider than /8 for IPv4 or /16 for IPv6, since every push into it is refused). It follows no redirect and uses no proxy (behind an egress proxy, push does not work and devices read `unreachable`). This does not close a public address range that is routed to the server's network some other way than through one of its interfaces; an egress firewall that lets the server reach only the push services closes that.
+- **Receipt.** `POST /v1/web-push/ack` needs no sign-in (a phone's session has often ended) and answers `204` whatever it decides. Only a receipt made with the server's key for the latest message to that device counts, once.
+
 ## Request log
 
-The server writes one JSON line per request to standard error: method, path without its query string, status, size, duration, the kind of credential and the client address; never a header or a body. A relay claim (`POST /v1/rooms/relay/claim`, which every daemon sends every few seconds) that changed nothing is logged at debug level, which the server does not write: one that found nothing to do, or that only refreshed the machine's last claim time. A machine's first claim, a claim with a new `relay_started_at` (a daemon restart, or two daemons with one machine id), new start settings, a claim that hands out, fails or ends a turn or a start, and every error are logged at info. A request the client cancelled while it was being served (a browser that abandons it, or the server shutting down) is not an error: if its credential lookup was cut short it is answered 503, and any 5xx line for a request whose client had gone is written at debug level with `client_gone: true`.
+The server writes one JSON line per request to standard error: method, path without its query string, status, size, duration, the kind of credential and the client address; never a header or a body. A relay claim (`POST /v1/rooms/relay/claim`, which every daemon sends every few seconds) that changed nothing is logged at debug level, which the server does not write: one that found nothing to do, or that only refreshed the machine's last claim time. Every web push receipt (`POST /v1/web-push/ack`, which needs no sign-in and always answers `204`) is also logged at debug level, so a flood of receipts does not show at info. A machine's first claim, a claim with a new `relay_started_at` (a daemon restart, or two daemons with one machine id), new start settings, a claim that hands out, fails or ends a turn or a start, and every error are logged at info. A request the client cancelled while it was being served (a browser that abandons it, or the server shutting down) is not an error: if its credential lookup was cut short it is answered 503, and any 5xx line for a request whose client had gone is written at debug level with `client_gone: true`.
 
 ## Web UI
 

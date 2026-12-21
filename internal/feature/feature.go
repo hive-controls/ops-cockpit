@@ -5,7 +5,7 @@
 // A lane edits only its own package. It fills in its Feature() (routes,
 // capabilities, migrations) and never edits the wiring, the server, the
 // meta handler or another lane's package. What two lanes need of each other
-// is a line here (Publisher, Contacts, Labels, Keys, MachineTokens): the providing lane implements
+// is a line here (Publisher, Contacts, Labels, Keys, MachineTokens, Notifier): the providing lane implements
 // it, internal/app wires it into Deps, and the consuming lane reads it from
 // Deps without importing the provider.
 package feature
@@ -102,6 +102,19 @@ type MachineTokens interface {
 	HoldsMachineToken(ctx context.Context, machineID string) (bool, error)
 }
 
+// Notifier is told that a request a machine uploaded waits for the owner.
+// The web push lane implements it; the approvals lane calls it and never
+// imports that lane.
+type Notifier interface {
+	// ApprovalWaiting is called once for each new request a machine (not
+	// the admin token) uploaded that is stored pending, after it is stored,
+	// with its id, its machine id and the end of its pending life by the
+	// server's clock. It is never called for a retry of an upload, an answer,
+	// a status report or an expiry. It returns at once and never blocks the
+	// upload.
+	ApprovalWaiting(requestID, machineID string, lifeEnd time.Time)
+}
+
 // Deps are built once at start-up and given to every feature's Register.
 type Deps struct {
 	DB       *store.DB
@@ -126,6 +139,8 @@ type Deps struct {
 	// feature then cannot tell whether an id holds a token and must treat
 	// every id as holding one.
 	MachineTokens MachineTokens
+	// Notifier is nil when web push is off (or in a test): no one is told.
+	Notifier Notifier
 }
 
 // Feature describes one feature to the server.

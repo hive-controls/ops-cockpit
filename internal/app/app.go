@@ -21,6 +21,7 @@ import (
 	"github.com/hive-controls/ops-cockpit/internal/session"
 	"github.com/hive-controls/ops-cockpit/internal/store"
 	"github.com/hive-controls/ops-cockpit/internal/stream"
+	"github.com/hive-controls/ops-cockpit/internal/webpush"
 	"github.com/hive-controls/ops-kit/cockpitapi"
 )
 
@@ -36,7 +37,8 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger, version strin
 	}
 	st := stream.New()
 	sess := session.New(cfg)
-	feats := features(cfg, st, sess)
+	wp := webpush.New(cfg, nil)
+	feats := features(cfg, st, sess, wp)
 
 	db, err := openStore(ctx, cfg.DataDir, feats, log, true)
 	if err != nil {
@@ -48,10 +50,11 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger, version strin
 		return err
 	}
 	defer sess.Close() // final activity flush, before the store closes
+	defer wp.Close()   // the web push worker ends before the store closes
 	chain := append(auth.Chain{static}, sess.Verifiers()...)
 
 	srv, err := server.New(server.Options{
-		Deps:     newDeps(cfg, log, db, chain, st, sess),
+		Deps:     newDeps(cfg, log, db, chain, st, sess, wp.Notifier()),
 		Features: feats,
 		Version:  version,
 	})
@@ -85,13 +88,20 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger, version strin
 // RetentionKinds are the retention rules of every feature, in the feature
 // list's order; ops-cockpit prune runs them.
 func RetentionKinds() []feature.Retention {
-	return retention.Kinds(features(config.Config{}, stream.New(), session.New(config.Config{})))
+	return retention.Kinds(offFeatures())
+}
+
+// offFeatures is the feature list of a process that serves nothing (the
+// operator commands): every lane's tables, no lane on.
+func offFeatures() []feature.Feature {
+	return features(config.Config{}, stream.New(), session.New(config.Config{}), webpush.New(config.Config{}, nil))
 }
 
 // newDeps builds the one feature.Deps every feature's Register receives. It is
 // where the lines between lanes are connected: the stream is the Publisher,
-// the sessions lane the Contacts and the Keys, the node registry the Labels.
-func newDeps(cfg config.Config, log *slog.Logger, db *store.DB, v auth.Verifier, st *stream.Stream, sess *session.Service) feature.Deps {
+// the sessions lane the Contacts and the Keys, the node registry the Labels,
+// the web push lane the Notifier (nil when it is off).
+func newDeps(cfg config.Config, log *slog.Logger, db *store.DB, v auth.Verifier, st *stream.Stream, sess *session.Service, notify feature.Notifier) feature.Deps {
 	return feature.Deps{
 		DB:        db,
 		Verifier:  v,
@@ -103,6 +113,7 @@ func newDeps(cfg config.Config, log *slog.Logger, db *store.DB, v auth.Verifier,
 		Keys:      sess,
 		// The sessions lane says which machine ids hold a token (approvals).
 		MachineTokens: sess,
+		Notifier:      notify,
 	}
 }
 
@@ -112,7 +123,7 @@ func newDeps(cfg config.Config, log *slog.Logger, db *store.DB, v auth.Verifier,
 // against a database the server created, and the server against one they
 // created.
 func OpenStore(ctx context.Context, dataDir string, log *slog.Logger) (*store.DB, error) {
-	return openStore(ctx, dataDir, features(config.Config{}, stream.New(), session.New(config.Config{})), log, true)
+	return openStore(ctx, dataDir, offFeatures(), log, true)
 }
 
 // OpenExistingStore is OpenStore for a subcommand that only reads or removes
@@ -121,7 +132,7 @@ func OpenStore(ctx context.Context, dataDir string, log *slog.Logger) (*store.DB
 // store.ErrNoDatabase and has created nothing, so a mistyped --data-dir is an
 // error and not an empty database.
 func OpenExistingStore(ctx context.Context, dataDir string, log *slog.Logger) (*store.DB, error) {
-	return openStore(ctx, dataDir, features(config.Config{}, stream.New(), session.New(config.Config{})), log, false)
+	return openStore(ctx, dataDir, offFeatures(), log, false)
 }
 
 func openStore(ctx context.Context, dataDir string, feats []feature.Feature, log *slog.Logger, create bool) (*store.DB, error) {

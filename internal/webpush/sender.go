@@ -13,6 +13,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -24,6 +25,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hive-controls/ops-cockpit/internal/config"
 	"github.com/hive-controls/ops-cockpit/internal/webpush/wpcrypto"
 )
 
@@ -39,6 +41,9 @@ const (
 	minRetryTTL = 10 * time.Second
 	// maxRetryAfter is the longest Retry-After of a 429 that is waited for.
 	maxRetryAfter = 30 * time.Second
+	// maxTokens bounds the kept tokens, one per push service origin: on
+	// overflow the expired ones go, then the one that expires soonest.
+	maxTokens = 64
 )
 
 // Subscription is what the sender needs of one stored subscription.
@@ -119,7 +124,11 @@ type token struct {
 // and names contact, an "https:" URL or a "mailto:" address, as the sub of
 // its tokens. It connects only through the guarded transport.
 func NewSender(key *ecdsa.PrivateKey, contact string, log *slog.Logger) (*Sender, error) {
-	return newSender(key, contact, log, guardedDialer().DialContext, nil)
+	s, err := newSender(key, contact, log, guardedDialer().DialContext, nil)
+	if err == nil {
+		local.log.Store(s.log)
+	}
+	return s, err
 }
 
 // newSender is NewSender on another dialer and root pool: the test seam.
@@ -129,8 +138,8 @@ func newSender(key *ecdsa.PrivateKey, contact string, log *slog.Logger, dial dia
 	if key == nil || key.Curve != elliptic.P256() {
 		return nil, errors.New("webpush: the server key must be a P-256 key")
 	}
-	if !validContact(contact) {
-		return nil, errors.New(`webpush: the contact must be an "https:" URL or a "mailto:" address`)
+	if err := config.CheckWebPushContact(contact); err != nil {
+		return nil, fmt.Errorf("webpush: the contact: %w", err)
 	}
 	pub, err := key.PublicKey.Bytes()
 	if err != nil {
@@ -150,20 +159,6 @@ func newSender(key *ecdsa.PrivateKey, contact string, log *slog.Logger, dial dia
 		attemptTimeout: attemptTimeout,
 		tokens:         map[string]token{},
 	}, nil
-}
-
-func validContact(c string) bool {
-	u, err := url.Parse(c)
-	if err != nil {
-		return false
-	}
-	switch u.Scheme {
-	case "https":
-		return u.Host != "" && u.User == nil
-	case "mailto":
-		return strings.Contains(u.Opaque, "@")
-	}
-	return false
 }
 
 func sleep(ctx context.Context, d time.Duration) error {
@@ -258,14 +253,31 @@ func (s *Sender) authorization(origin string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	delete(s.tokens, origin) // renewed: its old token makes no room
+	s.pruneTokens(now)
+	t := token{authorization: "vapid t=" + jwt + ", k=" + s.pub, exp: exp}
+	s.tokens[origin] = t
+	return t.authorization, nil
+}
+
+// pruneTokens makes room for one more token: it drops every expired one,
+// and then, while maxTokens are still kept, the one that expires soonest.
+// The caller holds s.mu.
+func (s *Sender) pruneTokens(now time.Time) {
 	for o, t := range s.tokens {
 		if !t.exp.After(now) {
 			delete(s.tokens, o)
 		}
 	}
-	t := token{authorization: "vapid t=" + jwt + ", k=" + s.pub, exp: exp}
-	s.tokens[origin] = t
-	return t.authorization, nil
+	for len(s.tokens) >= maxTokens {
+		soonest := ""
+		for o, t := range s.tokens {
+			if soonest == "" || t.exp.Before(s.tokens[soonest].exp) {
+				soonest = o
+			}
+		}
+		delete(s.tokens, soonest)
+	}
 }
 
 // attemptOutcome is one POST: the answer, or the network error.
@@ -385,6 +397,10 @@ func netCause(err error) string {
 	var alert tls.AlertError
 	var recErr tls.RecordHeaderError
 	switch {
+	case errors.Is(err, errOwnNetwork):
+		return "own network"
+	case errors.Is(err, errOwnUnread):
+		return "own networks unreadable"
 	case errors.Is(err, errAddress):
 		return "address refused"
 	case errors.Is(err, context.DeadlineExceeded) || isTimeout(err):

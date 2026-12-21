@@ -58,6 +58,8 @@
 //	--retain-memory-days  OPS_COCKPIT_RETAIN_MEMORY_DAYS       0 (off)
 //	--retain-rooms-days   OPS_COCKPIT_RETAIN_ROOMS_DAYS        0 (off)
 //	--approvals           OPS_COCKPIT_APPROVALS                false
+//	--web-push            OPS_COCKPIT_WEB_PUSH                 false
+//	--web-push-contact    OPS_COCKPIT_WEB_PUSH_CONTACT         the public origin
 //
 // The admin subcommands (ops-cockpit token ...) take only --data-dir and
 // --token-pepper-file with the same variables; see BindStoreFlags.
@@ -98,6 +100,23 @@
 // http), but a browser offers passkeys only on https or on localhost. Without
 // a login secret no person can sign in, so nothing can be approved or denied;
 // Load then adds a warning.
+//
+// # Web push (--web-push)
+//
+// --web-push turns on the web push lane (internal/webpush): the server tells
+// the owner's subscribed browsers that a request a machine uploaded is waiting.
+// It is off by default because the server then makes outbound connections to
+// the browsers' push services, which it never does otherwise, and an upgrade
+// must not change that. Off, its routes answer 404 as an unknown route does,
+// no key is derived and nothing is sent. On, it needs --approvals (and so the
+// explicit public origin): a push is sent only for an approval request, so
+// without the queue there is nothing to send, and Load refuses to start.
+// --web-push-contact is the contact every push names to the push service (the
+// "sub" of RFC 8292): an "https:" URL with a host, or a "mailto:" address with
+// an "@" (CheckWebPushContact). Its default is the public origin, so a public
+// origin that is plain http (loopback) needs the contact given; Load refuses
+// any other value. A contact given while --web-push is off is ignored, with a
+// warning.
 //
 // # Client addresses, proxies and tunnels
 //
@@ -252,7 +271,11 @@ type Config struct {
 	// PublicOrigin is the normalized origin browsers use; see Public origin.
 	PublicOrigin string
 	// Approvals turns on the approval queue; see Phone approval.
-	Approvals          bool
+	Approvals bool
+	// WebPush turns on the web push lane and WebPushContact is the contact
+	// its pushes name; see Web push. Load sets the contact's default.
+	WebPush            bool
+	WebPushContact     string
 	SessionIdleTimeout time.Duration
 	SessionMaxLifetime time.Duration
 
@@ -315,6 +338,10 @@ func Load(args []string, getenv func(string) string, output io.Writer) (Config, 
 	if err != nil {
 		return Config{}, err
 	}
+	webPush, err := envBool(env, "WEB_PUSH")
+	if err != nil {
+		return Config{}, err
+	}
 
 	idle, err := envDuration(env, "SESSION_IDLE_TIMEOUT", DefaultSessionIdleTimeout)
 	if err != nil {
@@ -346,6 +373,8 @@ func Load(args []string, getenv func(string) string, output io.Writer) (Config, 
 	fs.DurationVar(&c.SessionMaxLifetime, "session-max-lifetime", lifetime, "a session ends this long after sign-in")
 	loadRetention := BindRetentionFlags(fs, getenv)
 	fs.BoolVar(&c.Approvals, "approvals", approvals, "serve the phone approval queue (contract 1.9); needs --public-origin")
+	fs.BoolVar(&c.WebPush, "web-push", webPush, "tell subscribed browsers when a machine's approval request waits; needs --approvals")
+	fs.StringVar(&c.WebPushContact, "web-push-contact", or("WEB_PUSH_CONTACT", ""), "the https: URL or mailto: address each push names to the push service (default: the public origin)")
 	if err := fs.Parse(args); err != nil {
 		return Config{}, err
 	}
@@ -386,6 +415,13 @@ func Load(args []string, getenv func(string) string, output io.Writer) (Config, 
 	}
 	if c.Approvals && c.LoginSecret == "" {
 		c.Warnings = append(c.Warnings, "--approvals is on but no login secret is set: no person can sign in, so no request can be approved or denied")
+	}
+	switch {
+	case c.WebPush && c.WebPushContact == "":
+		c.WebPushContact = c.PublicOrigin
+	case !c.WebPush && c.WebPushContact != "":
+		c.Warnings = append(c.Warnings, "--web-push-contact is set but --web-push is off: the contact is not used")
+		c.WebPushContact = ""
 	}
 	if err := c.Validate(); err != nil {
 		return Config{}, err
@@ -482,7 +518,53 @@ func (c Config) Validate() error {
 	if err := c.checkSessionLifetimes(); err != nil {
 		return err
 	}
-	return c.checkPublicOrigin()
+	if err := c.checkPublicOrigin(); err != nil {
+		return err
+	}
+	return c.checkWebPush()
+}
+
+// ErrWebPushNeedsApprovals is returned when --web-push is on without
+// --approvals.
+var ErrWebPushNeedsApprovals = errors.New("--web-push needs --approvals")
+
+// checkWebPush is the rule of Web push.
+func (c Config) checkWebPush() error {
+	if !c.WebPush {
+		return nil
+	}
+	if !c.Approvals {
+		return fmt.Errorf("%w: a push is sent only when a machine's approval request waits, so turn on the approval queue (--approvals or %sAPPROVALS, with --public-origin) or leave web push off", ErrWebPushNeedsApprovals, envPrefix)
+	}
+	if err := CheckWebPushContact(c.WebPushContact); err != nil {
+		return fmt.Errorf("--web-push-contact (default: the public origin): %w; set --web-push-contact or %sWEB_PUSH_CONTACT", err, envPrefix)
+	}
+	return nil
+}
+
+// WebPushContactRule describes CheckWebPushContact for messages.
+const WebPushContactRule = `want an "https:" URL with a host and no user info, or a "mailto:" address with an "@"`
+
+// CheckWebPushContact is the one rule of the contact a web push names to the
+// push service (RFC 8292 "sub"; a push service may refuse any other form):
+// an https URL with a host and no user info, or a mailto: address that
+// contains "@". The config applies it at start-up and the sender again when
+// it is made. Its error states the rule, never the value.
+func CheckWebPushContact(contact string) error {
+	u, err := url.Parse(contact)
+	if err == nil {
+		switch u.Scheme {
+		case "https":
+			if u.Host != "" && u.User == nil {
+				return nil
+			}
+		case "mailto":
+			if strings.Contains(u.Opaque, "@") {
+				return nil
+			}
+		}
+	}
+	return errors.New(WebPushContactRule)
 }
 
 // checkSecrets applies the length, whitespace and distinctness rules to the

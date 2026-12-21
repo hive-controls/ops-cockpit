@@ -76,6 +76,12 @@
 // for a retry, a same-state status, a refusal, an expiry by time or an
 // enrolment.
 //
+// The notifier (feature.Notifier, the web push lane when it is on) is told
+// once, after a stored new upload of a machine (uploader "machine") that
+// reads pending with more than 5 seconds of its pending life left, with the
+// request id, the machine id and that life's end. Never for an admin upload
+// (no machine acts on it), a retry, an answer, a status or an expiry.
+//
 // # Logging
 //
 // The lane logs ids, states, uploaders and counts. It never logs a command
