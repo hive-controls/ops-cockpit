@@ -176,6 +176,14 @@ func TestEmbeddedUI(t *testing.T) {
 	if w := get(h, "/fleet/machines/build.01", nil); w.Code != 200 || !strings.Contains(w.Body.String(), `id="root"`) {
 		t.Fatalf("deep link with a dotted id: %d", w.Code)
 	}
+	// The service worker and the web app manifest are served at the root, as JavaScript and JSON, and revalidated: a
+	// browser registers a worker only from a script type, and picks up a new one at its next check.
+	for path, kind := range map[string]string{"/sw.js": "javascript", "/manifest.json": "application/json"} {
+		w := get(h, path, nil)
+		if w.Code != 200 || !strings.Contains(w.Header().Get("Content-Type"), kind) || w.Header().Get("Cache-Control") != "no-cache" {
+			t.Fatalf("%s: %d, Content-Type %q, Cache-Control %q", path, w.Code, w.Header().Get("Content-Type"), w.Header().Get("Cache-Control"))
+		}
+	}
 	if w := get(h, "/.gitkeep", nil); w.Code != 404 {
 		t.Fatalf("placeholder served: %d", w.Code)
 	}

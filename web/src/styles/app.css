@@ -556,6 +556,14 @@
   .approval__sent { font-weight: 600; }
   .approval__statuses { list-style: disc; margin-left: var(--space-4); }
   .approval__reason { white-space: pre-wrap; overflow-wrap: anywhere; }
+  /* The Notifications panel of Approvals: the state is a sentence (a glyph beside it), never a colour alone. */
+  .push { display: flex; flex-direction: column; gap: var(--space-2); }
+  .push__state { display: flex; gap: var(--space-2); align-items: flex-start; max-width: var(--measure-text); }
+  .push__actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+  .push__actions .btn, .push__device .btn { min-height: var(--target-touch); }
+  .push__others-head { font-size: 1rem; margin: var(--space-2) 0 var(--space-1); }
+  .push__device { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); align-items: center; padding: var(--space-2) 0; border-top: 1px solid var(--border-control); }
+  .push__host { font-weight: 600; overflow-wrap: anywhere; }
   .enrol { max-width: 40rem; display: flex; flex-direction: column; gap: var(--space-3); }
   .enrol__steps { list-style: decimal; margin-left: var(--space-6); display: flex; flex-direction: column; gap: var(--space-3); }
   .enrol__fingerprint code { font-family: var(--font-mono); font-size: 1.0625rem; overflow-wrap: anywhere; word-spacing: 0.25em; }

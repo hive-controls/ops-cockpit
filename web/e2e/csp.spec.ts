@@ -6,7 +6,7 @@ import { watchCsp } from "./harness";
 import { ContractVersion } from "../src/generated/cockpitapi";
 import { makeEntry, makeHit, makeMessage, mockApi, signedOut } from "./mock";
 
-const POLICY = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+const POLICY = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 test("the real server sends the strict policy with the app page", async ({ request }) => {
   const res = await request.get("/");

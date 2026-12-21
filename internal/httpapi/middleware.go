@@ -18,9 +18,13 @@ import (
 )
 
 // ContentSecurityPolicy is the policy for the same-origin embedded app: no
-// inline script or style, no third-party origins, no framing.
+// inline script or style, no third-party origins, no framing. worker-src and
+// manifest-src equal what they would fall back to (script-src, default-src),
+// so they allow nothing more: they pin the service worker (/sw.js) and the web
+// app manifest to this origin even if a fallback is ever loosened.
 const ContentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
-	"font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+	"font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; " +
+	"form-action 'self'; frame-ancestors 'none'"
 
 // ChainOptions configures Chain.
 type ChainOptions struct {

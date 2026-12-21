@@ -35,7 +35,8 @@ describe("parity.json (UI spec 1.2, X-11)", () => {
     const used = new Set<string>();
     for (const f of src) {
       if (norm(f).endsWith("/api/http.ts")) continue;
-      for (const m of text(f).matchAll(/\b(?:request|describe)(?:<[^>(]*>)?\(\s*"([a-z._]+)"/g)) used.add(m[1]!);
+      // routeOf is the service worker's lookup (sw/worker.ts): it cannot load this module, which pulls in React.
+      for (const m of text(f).matchAll(/\b(?:request|describe|routeOf)(?:<[^>(]*>)?\(\s*"([a-z._]+)"/g)) used.add(m[1]!);
       for (const m of text(f).matchAll(/\bnew EventSource|createEventSource\(/g)) if (m) used.add("stream.open");
     }
     const rows = new Set(parity.actions.map((r) => r.action_id));
@@ -43,9 +44,16 @@ describe("parity.json (UI spec 1.2, X-11)", () => {
     for (const id of rows) expect(used.has(id), `parity.json row ${id} is never used`).toBe(true);
   });
 
-  it("fetch is called in exactly one module", () => {
-    const callers = src.filter((f) => /(^|[^.\w])fetch\(/.test(text(f)) && !norm(f).endsWith("/api/http.ts"));
-    expect(callers.map(norm)).toEqual([]);
+  it("fetch is called in exactly one module, and in the service worker for its one request", () => {
+    // Any call of fetch, also as a method (the worker calls its scope's fetch). The service worker sends one request, the
+    // delivery receipt, to the route of its parity.json row (routeOf), and cannot load api/http.ts (which loads React).
+    const callers = src.filter((f) => /(^|[^\w])fetch\(/.test(text(f)) && !norm(f).endsWith("/api/http.ts"));
+    expect(callers.map((f) => norm(f).split("/src/")[1])).toEqual(["sw/worker.ts"]);
+    const worker = text(join(__dirname, "..", "sw", "worker.ts"));
+    // One call (scope.fetch) and the one declaration of the scope's fetch in its type.
+    expect(worker.match(/\bscope\.fetch\(/g)).toHaveLength(1);
+    expect(worker.match(/fetch\(/g)).toHaveLength(2);
+    expect(worker.match(/routeOf\("([a-z._]+)"\)/g)).toEqual(['routeOf("webpush.ack")']);
   });
 
   it("EventSource is created in one place and nowhere else", () => {
@@ -55,7 +63,25 @@ describe("parity.json (UI spec 1.2, X-11)", () => {
 
   it("every route in parity.json is one the generated contract knows (or a path below it)", () => {
     const gen = text(join(__dirname, "..", "generated", "cockpitapi.ts"));
+    // Web push is the browser's own channel to its server, not a contract route (like the session cookie): its routes are
+    // the constants of internal/webpush/routes.go, and every one of them has a row.
+    const lane = text(join(__dirname, "..", "..", "..", "internal", "webpush", "routes.go"));
+    const consts = new Map([...lane.matchAll(/^\s*(Route\w+|TestSuffix)\s*=\s*"([^"]+)"/gm)].map((m) => [m[1]!, m[2]!]));
+    const laneRoutes = new Set([...consts].filter(([k]) => k.startsWith("Route")).map(([, v]) => v));
+    expect(laneRoutes.size).toBeGreaterThanOrEqual(4);
+    const pushRows = parity.actions.filter((r) => r.route.startsWith("/v1/web-push/"));
+    for (const r of pushRows) {
+      const t = /^(\/v1\/web-push\/[a-z-]+)\/\{id\}(\/[a-z]+)?$/.exec(r.route);
+      if (t) {
+        expect(consts.get("RouteSubscription"), r.route).toBe(t[1]);
+        if (t[2]) expect(consts.get("TestSuffix"), r.route).toBe(t[2]);
+        continue;
+      }
+      expect(laneRoutes.has(r.route), `${r.route} is not a route constant of internal/webpush`).toBe(true);
+    }
+    for (const route of laneRoutes) expect(pushRows.some((r) => r.route === route), `${route} has no parity.json row`).toBe(true);
     for (const r of parity.actions) {
+      if (r.route.startsWith("/v1/web-push/")) continue;
       // "/v1/rooms/{id}/messages" is RouteRooms + a path parameter + RoomsMessagesSuffix; "/v1/rooms/owner/pause" is
       // RouteRoomsOwner + an owner action the contract names (RoomOwner*).
       const owner = /^(\/v1\/rooms\/owner)\/([a-z_]+)$/.exec(r.route);

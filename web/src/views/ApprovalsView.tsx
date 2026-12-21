@@ -2,7 +2,7 @@
 // floor blocked a command asks here; a person reads the whole command, compares the approval code with the code the
 // terminal printed, and approves with a passkey or refuses. The server only carries the answer: the machine checks it.
 // Every field is untrusted text from the server and is rendered as text only.
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ApiError, NetworkError } from "../api/http";
 import { postApprove, postDeny, rereadApproval, useApproval, useDecidedApprovals, usePendingApprovals } from "../api/approvals";
@@ -28,6 +28,7 @@ import {
 } from "../approvals/model";
 import { useScreenGate } from "../approvals/gate";
 import { CommandBox, CommandLength, Countdown, LastSeen, useCountdown } from "../approvals/parts";
+import { NotificationsPanel } from "../push/NotificationsPanel";
 import { approveWithPasskey, PasskeyError } from "../approvals/webauthn";
 
 /** What this page sent for a request, so its card stays on screen and can say whose answer the server kept. */
@@ -423,6 +424,9 @@ export function ApprovalsView({ fleetOffered }: { fleetOffered: boolean }) {
   }
   const onSent = (id: string, s: Sent) => setSent((m) => new Map(m).set(id, s));
   const live = new Map((pending.data ?? []).map((a) => [a.request_id, a]));
+  // The requests still waiting, from a list that loaded cleanly: the panel closes every other approval notification.
+  const pendingData = pending.status === "success" ? pending.data : undefined;
+  const waiting = useMemo(() => (pendingData ? new Set(pendingData.map((a) => a.request_id)) : undefined), [pendingData]);
   const isFinished = (id: string) => sent.has(id) || !live.has(id);
   const finishedCount = shown.order.filter(isFinished).length;
   const clearFinished = () => {
@@ -481,6 +485,8 @@ export function ApprovalsView({ fleetOffered }: { fleetOffered: boolean }) {
           </>
         )}
       </section>
+      {/* Below the waiting cards, never above them: the panel's lines change and must not move a card's buttons. */}
+      <NotificationsPanel waiting={waiting} />
       <section aria-labelledby="approvals-decided">
         <h2 id="approvals-decided">Decided</h2>
         <DataState query={decided} what="decided requests" isEmpty={(d) => d.length === 0} empty={<EmptyState title="Nothing decided yet.">Answered and expired requests are listed here.</EmptyState>}>

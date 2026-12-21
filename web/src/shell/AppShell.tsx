@@ -20,11 +20,12 @@ import { singleKeyShortcutsEnabled } from "../lib/prefs";
 import { useShellFit } from "./useShellFit";
 import { ApiError } from "../api/http";
 import { signOutFailureFor } from "./SignIn";
+import { CLICK_TARGET } from "../sw/logic";
 
 type Dlg = "search" | "prefs" | "help" | null;
 
 export function AppShell({ meta, loadedVersion, children }: { meta: Meta; loadedVersion: string | undefined; children: ReactNode }) {
-  const [location] = useLocation();
+  const [location, navigate] = useLocation();
   const qc = useQueryClient();
   const live = useLive();
   const [dialog, setDialog] = useState<Dlg>(null);
@@ -42,6 +43,22 @@ export function AppShell({ meta, loadedVersion, children }: { meta: Meta; loaded
   const pendingApprovals = usePendingApprovals(approvalsOffered);
   useRereadAtLifeEnd(approvalsOffered ? pendingApprovals.data : undefined);
   const approvalsWaiting = approvalsOffered && (pendingApprovals.data?.length ?? 0) > 0;
+
+  // Web push (it needs approvals): the worker is registered on load when the server offers it, with no prompt, and a tap
+  // on a notification brings up the Approvals view. The code loads on demand (push/boot.ts).
+  useEffect(() => {
+    if (!approvalsOffered) return;
+    let ended = false;
+    let stop: (() => void) | undefined;
+    void import("../push/boot")
+      .then((m) => m.startPush(qc, () => navigate(CLICK_TARGET)))
+      .then((s) => (ended ? s() : (stop = s)))
+      .catch(() => undefined);
+    return () => {
+      ended = true;
+      stop?.();
+    };
+  }, [approvalsOffered, qc, navigate]);
 
   // <title> carries the mode (SH-4).
   useEffect(() => {
@@ -90,7 +107,11 @@ export function AppShell({ meta, loadedVersion, children }: { meta: Meta; loaded
   }, [menuOpen]);
 
   const out = useMutation({
-    mutationFn: signOut,
+    // This browser's push subscription goes first: after sign-out the person routes that remove it are closed.
+    mutationFn: async () => {
+      if (approvalsOffered) await import("../push/boot").then((m) => m.forgetThisDevice()).catch(() => undefined);
+      return signOut();
+    },
     onSettled: async (_d, err) => {
       // A 401 here means the session was already gone: the outcome is the same.
       if (err && !(err instanceof ApiError && err.status === 401)) return;

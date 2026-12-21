@@ -312,6 +312,19 @@ func TestSecurityHeaders(t *testing.T) {
 	if strings.Contains(ContentSecurityPolicy, "unsafe-") {
 		t.Fatal("CSP allows unsafe sources")
 	}
+	// The service worker and the web app manifest come from this origin only:
+	// each directive is present once, with exactly 'self'.
+	for _, d := range []string{"worker-src", "manifest-src"} {
+		var found []string
+		for _, part := range strings.Split(ContentSecurityPolicy, ";") {
+			if f := strings.Fields(part); len(f) > 0 && f[0] == d {
+				found = append(found, strings.Join(f[1:], " "))
+			}
+		}
+		if len(found) != 1 || found[0] != "'self'" {
+			t.Errorf("CSP %s = %q, want exactly one directive with 'self'", d, found)
+		}
+	}
 }
 
 func TestOptionalRouteSeesPrincipalOnlyWhenPresented(t *testing.T) {

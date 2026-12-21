@@ -97,7 +97,10 @@ function Routes({ meta }: { meta: Meta }) {
             <ApprovalsView fleetOffered={fleet} />
           </Suspense>
         </Route>
-      ) : null}
+      ) : (
+        // The installed app starts at /approvals (manifest.json start_url): a server without approvals sends it home.
+        <Route path="/approvals">{landing ? <Redirect to={landing} replace /> : <NotFound />}</Route>
+      )}
       <Route>{location ? <NotFound /> : null}</Route>
     </Switch>
   );
