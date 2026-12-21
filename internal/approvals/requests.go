@@ -40,7 +40,7 @@ type request struct {
 // sees a status without the move it made, or the reverse.
 const requestCols = `r.request_id, r.machine_id, r.uploader, r.approval_code, r.challenge, r.command_digest,
 	r.command_text, r.created_at, r.expires_at, r.folder, r.harness, r.repo_name, r.rules, r.session_hint,
-	r.received_at, r.pending_until_ns, r.state, r.decided_at, r.reason,
+	r.rp_id, r.credential_ids, r.received_at, r.pending_until_ns, r.state, r.decided_at, r.reason,
 	r.assertion_authenticator_data, r.assertion_client_data_json, r.assertion_credential_id,
 	r.assertion_signature, r.assertion_user_handle,
 	(SELECT json_group_array(json_object('at', s.at, 'check', s.check_name, 'state', s.state))
@@ -48,16 +48,24 @@ const requestCols = `r.request_id, r.machine_id, r.uploader, r.approval_code, r.
 
 func scanRequest(row interface{ Scan(...any) error }) (request, error) {
 	var q request
-	var rules, statuses string
+	var rules, credentialIDs, statuses string
 	var ad, cd, ci, sg, uh sql.NullString
 	if err := row.Scan(&q.up.RequestID, &q.up.MachineID, &q.uploader, &q.up.ApprovalCode, &q.up.Challenge,
 		&q.up.CommandDigest, &q.up.CommandText, &q.up.CreatedAt, &q.up.ExpiresAt, &q.up.Folder, &q.up.Harness,
-		&q.up.RepoName, &rules, &q.up.SessionHint, &q.receivedAt, &q.pendingUntilNs, &q.state, &q.decidedAt,
+		&q.up.RepoName, &rules, &q.up.SessionHint, &q.up.RPID, &credentialIDs, &q.receivedAt, &q.pendingUntilNs, &q.state, &q.decidedAt,
 		&q.reason, &ad, &cd, &ci, &sg, &uh, &statuses); err != nil {
 		return request{}, err
 	}
 	if err := json.Unmarshal([]byte(rules), &q.up.Rules); err != nil {
 		return request{}, fmt.Errorf("approvals: stored rules: %w", err)
+	}
+	// credential_ids is the upload's array as sent, in its order; a row stored
+	// before contract 1.10 holds [] (migration 0002), never null.
+	if err := json.Unmarshal([]byte(credentialIDs), &q.up.CredentialIDs); err != nil {
+		return request{}, fmt.Errorf("approvals: stored credential_ids: %w", err)
+	}
+	if q.up.CredentialIDs == nil {
+		q.up.CredentialIDs = []string{}
 	}
 	if err := json.Unmarshal([]byte(statuses), &q.statuses); err != nil {
 		return request{}, fmt.Errorf("approvals: stored statuses: %w", err)
@@ -161,6 +169,11 @@ func (s *service) handleUpload(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, http.StatusInternalServerError, "internal server error", "")
 		return
 	}
+	credentialIDs, err := json.Marshal(up.CredentialIDs) // Validate: 1 to 16 entries, so never null
+	if err != nil {
+		httpapi.WriteError(w, http.StatusInternalServerError, "internal server error", "")
+		return
+	}
 	var out cockpitapi.Approval
 	created := false
 	if !s.write(w, r, "upload", func(ctx context.Context, tx *sql.Tx) error {
@@ -211,11 +224,11 @@ func (s *service) handleUpload(w http.ResponseWriter, r *http.Request) {
 		until := lifeEnd(up.ExpiresAt, now, cockpitapi.ApprovalMaxTTLSeconds)
 		if _, err := tx.ExecContext(ctx, `INSERT INTO approvals_requests (request_id, machine_id, uploader,
 			approval_code, challenge, command_digest, command_text, created_at, expires_at, folder, harness,
-			repo_name, rules, session_hint, received_at, received_ns, pending_until_ns, state)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+			repo_name, rules, session_hint, rp_id, credential_ids, received_at, received_ns, pending_until_ns, state)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
 			up.RequestID, up.MachineID, uploader, up.ApprovalCode, up.Challenge, up.CommandDigest, up.CommandText,
 			up.CreatedAt, up.ExpiresAt, up.Folder, up.Harness, up.RepoName, string(rules), up.SessionHint,
-			stamp(now), now.UnixNano(), until.UnixNano()); err != nil {
+			up.RPID, string(credentialIDs), stamp(now), now.UnixNano(), until.UnixNano()); err != nil {
 			return err
 		}
 		stored, err := loadRequest(ctx, tx, up.RequestID)

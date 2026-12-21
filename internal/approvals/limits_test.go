@@ -148,6 +148,11 @@ func (e *env) longestUpload() cockpitapi.ApprovalUpload {
 		up.Rules = append(up.Rules, cockpitapi.ApprovalRule{RuleID: strings.Repeat(strconv.Itoa(i), cockpitapi.ApprovalMaxRuleIDBytes),
 			Words: strings.Repeat("&", cockpitapi.ApprovalMaxRuleWordsBytes)})
 	}
+	up.RPID = strings.Repeat("a", cockpitapi.ApprovalMaxRPIDBytes)
+	up.CredentialIDs = nil
+	for i := 0; i < cockpitapi.ApprovalMaxCredentialIDs; i++ {
+		up.CredentialIDs = append(up.CredentialIDs, randB64(e.t, cockpitapi.ApprovalMaxCredentialIDBytes))
+	}
 	return up
 }
 
