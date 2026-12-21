@@ -21,7 +21,7 @@
 #   COCKPIT_CONFORMANCE_KIT_DIR    an ops-kit source tree to use instead of the pinned one
 #   COCKPIT_BIN                    an ops-cockpit binary to use instead of building one
 #   COCKPIT_CONFORMANCE_PORT       loopback port (default 18740)
-#   COCKPIT_CONFORMANCE_MIN_CASES  floor for passing cases (default 90; at the pinned kit 202 pass with approvals on, 177 off)
+#   COCKPIT_CONFORMANCE_MIN_CASES  floor for passing cases (default 90; at the pinned kit 205 pass with approvals on, 177 off)
 #   COCKPIT_CONFORMANCE_RACE       1 (default) runs the suite with -race; 0 without
 #   COCKPIT_CONFORMANCE_RUN        the go test -run pattern (default: the whole suite); a narrower one
 #                                  runs part of it, with a lower MIN_CASES

@@ -87,7 +87,15 @@ interface UploadOpts {
   hints?: { rp_id: string; credential_ids: string[] };
   over?: Record<string, unknown>;
 }
-/** One request as a machine would upload it (contract 1.10 fields included; a 1.9 server ignores them). */
+/**
+ * The RP ID a machine would have pinned for this test's origin: its host. WebKit's origin is an IP address, which cannot
+ * be an RP ID (the server refuses one); its tests use a double for the passkey, so a made-up name stands in.
+ */
+function rpId(): string {
+  const h = new URL(base()).hostname;
+  return /^[0-9.]+$/.test(h) || h.startsWith("[") ? "cockpit.example.test" : h;
+}
+/** One request as a machine would upload it, with contract 1.10's rp_id and credential_ids. */
 function uploadBody(o: UploadOpts = {}) {
   const now = Date.now();
   return {
@@ -104,7 +112,7 @@ function uploadBody(o: UploadOpts = {}) {
     request_id: hex(16),
     rules: [{ rule_id: "git-force-push", words: "force push" }],
     session_hint: "abcd1234",
-    rp_id: o.hints?.rp_id ?? new URL(base()).hostname,
+    rp_id: o.hints?.rp_id ?? rpId(),
     credential_ids: o.hints?.credential_ids ?? [b64u(randomBytes(16))],
     ...o.over,
   };
@@ -120,22 +128,6 @@ const stored = async (id: string) => (await call(read, "GET", `/v1/approvals/${i
 async function signedIn(page: Page, path: string) {
   await page.context().addCookies(real.cookies);
   await page.goto(path);
-}
-
-/**
- * Until the server returns contract 1.10's two hints (its re-pin is a separate change), the approve tests add them to the
- * server's answers in the page's network, from the request as it was uploaded. Set to false once the server returns them.
- */
-const HINTS_FROM_SERVER = false;
-async function addHints(page: Page, hints: Map<string, { rp_id: string; credential_ids: string[] }>) {
-  await page.route(/\/v1\/approvals(\/[0-9a-f]{32})?(\?.*)?$/, async (route) => {
-    if (route.request().method() !== "GET") return route.continue();
-    const res = await route.fetch();
-    const body = await res.json();
-    const add = (a: Record<string, unknown>) => (hints.has(a.request_id as string) && a.rp_id === undefined ? { ...a, ...hints.get(a.request_id as string) } : a);
-    const json = Array.isArray(body.approvals) ? { ...body, approvals: body.approvals.map(add) } : add(body);
-    await route.fulfill({ response: res, json });
-  });
 }
 
 /** A virtual authenticator with user verification, as a phone with a passkey (Chromium only). */
@@ -207,7 +199,7 @@ async function enrolment(machineId: string, ttlSec = 300) {
     machine_id: machineId,
     pop_challenge: b64u(randomBytes(32)),
     reg_challenge: b64u(randomBytes(32)),
-    rp_id: new URL(base()).hostname,
+    rp_id: rpId(),
   };
   const r = await call(await machine(machineId), "POST", "/v1/approval-enrolments", body);
   expect(r.status, JSON.stringify(r.json)).toBe(201);
@@ -270,10 +262,9 @@ test("enrol: the page registers a passkey and proves it; the stored registration
 
 /**
  * Enrol on this page's own virtual authenticator, then approve two requests with that passkey and verify what the server
- * stored. `intercept`: the two hints are added to the server's answers in the page's network (until the server returns
- * them itself, HINTS_FROM_SERVER).
+ * stored. The requests carry the new credential id and this origin's host as rp_id; the page reads both from the server.
  */
-async function approveFlow(page: Page, machineId: string, intercept: boolean) {
+async function approveFlow(page: Page, machineId: string) {
   await page.setViewportSize({ width: 390, height: 844 });
   const { cdp, authenticatorId } = await authenticator(page);
   // Enrol on this page's authenticator first (the enrolment test's authenticator went with its page).
@@ -288,20 +279,19 @@ async function approveFlow(page: Page, machineId: string, intercept: boolean) {
 
   const hints = { rp_id: intent.rp_id, credential_ids: [c.credential_id] };
   const body = await upload({ machineId, hints });
-  if (intercept) save("request-as-uploaded.json", { origin: base(), rp_id: intent.rp_id, request: body });
-  const added = new Map([[body.request_id, hints]]);
-  if (intercept) await addHints(page, added);
+  save("request-as-uploaded.json", { origin: base(), rp_id: intent.rp_id, request: body });
+  expect(await stored(body.request_id)).toMatchObject(hints);
   await page.goto("/approvals");
   const card = page.getByRole("article", { name: `Request from ${machineId}` });
   await expect(card).toBeVisible();
   await card.locator(".cmd__end").scrollIntoViewIfNeeded();
   await card.getByRole("button", { name: "Approve with passkey" }).click();
   await expect(page.getByText(`Sent; waiting for ${machineId} to check it.`)).toBeVisible();
-  if (intercept) await shot(page, "sent");
+  await shot(page, "sent");
 
   const a = await stored(body.request_id);
   expect(a.state).toBe("approved");
-  if (intercept) save("assertion-as-posted.json", { origin: base(), rp_id: intent.rp_id, request_id: body.request_id, assertion: a.assertion });
+  save("assertion-as-posted.json", { origin: base(), rp_id: intent.rp_id, request_id: body.request_id, assertion: a.assertion });
   const cd = clientData(a.assertion.client_data_json);
   expect(cd).toMatchObject({ type: "webauthn.get", challenge: body.challenge, origin: base() });
   expect(signatureHolds(c.public_key_spki, c.public_key_alg, a.assertion)).toBe(true);
@@ -317,7 +307,6 @@ async function approveFlow(page: Page, machineId: string, intercept: boolean) {
 
   // A second one that the machine rejects: the check's name is shown.
   const second = await upload({ machineId, hints, command: "git push --force origin other" });
-  added.set(second.request_id, hints);
   await page.reload();
   const card2 = page.getByRole("article", { name: `Request from ${machineId}` });
   await card2.locator(".cmd__end").scrollIntoViewIfNeeded();
@@ -325,25 +314,15 @@ async function approveFlow(page: Page, machineId: string, intercept: boolean) {
   await expect(page.getByText(`Sent; waiting for ${machineId} to check it.`)).toBeVisible();
   expect((await call(m2, "POST", `/v1/approvals/${second.request_id}/status`, { state: "rejected", check: "V5", at: iso(Date.now()) })).status).toBe(204);
   await expect(page.getByText(`${machineId} reported: rejected by the machine (check V5).`)).toBeVisible();
-  if (intercept) {
-    await shot(page, "rejected");
-    await page.setViewportSize({ width: 1280, height: 900 });
-    await shot(page, "rejected");
-  }
+  await shot(page, "rejected");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await shot(page, "rejected");
 }
 
-test("approve (hints added in the page's network until the server returns them): the page signs the request's own challenge and posts the raw assertion; the machine's status then shows", async ({ page, browserName }) => {
+test("approve: the page reads rp_id and credential_ids from the server, signs the request's own challenge and posts the raw assertion; the machine's status then shows", async ({ page, browserName }) => {
   test.skip(browserName !== "chromium", "WebKit has no virtual authenticator in Playwright: the ceremony is proven in Chromium only");
-  test.skip(HINTS_FROM_SERVER, "the server returns the hints: the test below runs instead");
   test.setTimeout(120_000);
-  await approveFlow(page, "M2", true);
-});
-
-test("approve with the server's own hints (contract 1.10 on the server), no interception", async ({ page, browserName }) => {
-  test.skip(browserName !== "chromium", "WebKit has no virtual authenticator in Playwright: the ceremony is proven in Chromium only");
-  test.fixme(!HINTS_FROM_SERVER, "waiting for the server to return rp_id and credential_ids (the contract 1.10 re-pin)");
-  test.setTimeout(120_000);
-  await approveFlow(page, "M9", false);
+  await approveFlow(page, "M2");
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -355,7 +334,6 @@ test("a pending card shows every field; a 1,024-character command with double an
   const command = ("git push --force origin  feature-branch-name " + "x".repeat(60) + " ").repeat(20).slice(0, 1023) + " ";
   expect(command.length).toBe(1024);
   const body = await upload({ machineId: "Case-M", command });
-  if (!HINTS_FROM_SERVER) await addHints(page, new Map([[body.request_id, { rp_id: body.rp_id, credential_ids: body.credential_ids }]]));
   await signedIn(page, "/approvals");
   const card = page.getByRole("article", { name: "Request from Case-M" });
   await expect(card).toBeVisible();
@@ -416,7 +394,6 @@ test("a second decision: the server answers 409, the page reads the stored state
   const body = await upload({ machineId: "M3" });
   // No wake reaches the page, so its card is still pending when the person taps.
   await page.route("**/v1/fleet-events/stream", (r) => r.abort());
-  if (!HINTS_FROM_SERVER) await addHints(page, new Map([[body.request_id, { rp_id: body.rp_id, credential_ids: body.credential_ids }]]));
   const posts: string[] = [];
   page.on("request", (r) => {
     if (r.method() === "POST" && r.url().includes("/v1/approvals/")) posts.push(r.url());

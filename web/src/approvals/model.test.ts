@@ -39,11 +39,9 @@ describe("the hints (contract 1.10)", () => {
   it("are passed on as given, in order", () => {
     expect(hintsOf(exampleApproval({ rp_id: "cockpit.example.test", credential_ids: ["AQID", "BAUG"] }))).toEqual({ rpId: "cockpit.example.test", credentialIds: ["AQID", "BAUG"] });
   });
-  it("are missing for a request a 1.9 server returns", () => {
-    const a = exampleApproval();
-    delete a.rp_id;
-    delete a.credential_ids;
-    expect(hintsOf(a)).toBeNull();
+  it("are missing for a request stored before 1.10", () => {
+    expect(hintsOf(exampleApproval({ rp_id: "", credential_ids: [] }))).toBeNull();
+    expect(hintsOf(exampleApproval({ rp_id: "" }))).toBeNull();
     expect(hintsOf(exampleApproval({ credential_ids: [] }))).toBeNull();
     expect(hintsOf(exampleApproval({ credential_ids: null }))).toBeNull();
   });

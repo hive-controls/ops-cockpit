@@ -48,6 +48,7 @@ func liveUpload(t *testing.T, machine string) cockpitapi.ApprovalUpload {
 		ExpiresAt: now.Add(5 * time.Minute).Format(time.RFC3339), Folder: "sub", Harness: "claude", MachineID: machine,
 		RepoName: "repo", RequestID: liveRand(t, 16, false),
 		Rules: []cockpitapi.ApprovalRule{{RuleID: "git-force-push", Words: "force push"}}, SessionHint: "abcd1234",
+		RPID: "cockpit.example.com", CredentialIDs: []string{liveRand(t, 16, true)},
 	}
 }
 
@@ -216,8 +217,8 @@ func TestApprovalsMigrateAnExistingDatabase(t *testing.T) {
 				t.Errorf("pass %d: %s is at version %d, was %d", pass, owner, versions[owner], v)
 			}
 		}
-		if versions["approvals"] != 1 {
-			t.Errorf("pass %d: approvals is at version %d, want 1", pass, versions["approvals"])
+		if versions["approvals"] != 2 {
+			t.Errorf("pass %d: approvals is at version %d, want 2", pass, versions["approvals"])
 		}
 		if len(versions) != len(oldVersions)+1 {
 			t.Errorf("pass %d: owners %v, want the old ones and approvals", pass, versions)

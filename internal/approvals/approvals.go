@@ -28,6 +28,9 @@
 // each enrolment exactly as sent (every field of the contract type; unknown
 // keys are dropped) and keeps them: this server deletes no approvals row
 // (the contract allows deletion after 7 days; there is no retention here).
+// It compares an upload's rp_id and credential_ids (contract 1.10) with
+// nothing; it stores them as sent, the ids in the order sent. A request stored
+// before 1.10 (migration 0002) reads with rp_id "" and credential_ids [].
 //
 // # Tiers
 //
@@ -110,7 +113,7 @@ func newFeature(enabled bool, now func() time.Time) feature.Feature {
 func register(rt *httpapi.Router, d feature.Deps, now func() time.Time) {
 	s := newService(d, now)
 	const a, e = cockpitapi.RouteApprovals, cockpitapi.RouteApprovalEnrolments
-	rt.HandleFunc("POST "+a, auth.RequireMachine, capped(maxUploadBody, s.handleUpload)) // body cap: maxUploadBody = 23536 bytes
+	rt.HandleFunc("POST "+a, auth.RequireMachine, capped(maxUploadBody, s.handleUpload)) // body cap: maxUploadBody = 156046 bytes
 	rt.HandleFunc("GET "+a, auth.RequireRead, s.handleList)
 	rt.HandleFunc("GET "+a+"/{id}", auth.RequireRead, s.handleGet)
 	rt.HandleFunc("POST "+a+"/{id}"+cockpitapi.ApprovalsApproveSuffix, auth.RequirePerson, capped(maxApproveBody, s.handleApprove)) // body cap: maxApproveBody = 45574 bytes

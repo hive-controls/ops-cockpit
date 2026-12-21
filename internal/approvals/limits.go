@@ -38,7 +38,11 @@ var assertionText = b64(cockpitapi.ApprovalMaxClientDataBytes) + b64(cockpitapi.
 var (
 	maxUploadBody = jsonBytes(cockpitapi.ApprovalMaxCommandBytes+cockpitapi.ApprovalMaxFolderBytes+
 		cockpitapi.ApprovalMaxRepoNameBytes+cockpitapi.ApprovalMaxHarnessBytes+cockpitapi.ApprovalSessionHintBytes+
-		cockpitapi.ApprovalMaxRules*(cockpitapi.ApprovalMaxRuleIDBytes+cockpitapi.ApprovalMaxRuleWordsBytes)) + bodyAllowance
+		cockpitapi.ApprovalMaxRules*(cockpitapi.ApprovalMaxRuleIDBytes+cockpitapi.ApprovalMaxRuleWordsBytes)+
+		// contract 1.10: rp_id, and credential_ids at their most entries
+		cockpitapi.ApprovalMaxRPIDBytes+cockpitapi.ApprovalMaxCredentialIDs*b64(cockpitapi.ApprovalMaxCredentialIDBytes)) +
+		3*cockpitapi.ApprovalMaxCredentialIDs + // each entry's two quotes and comma, beyond the allowance
+		bodyAllowance
 	maxApproveBody  = jsonBytes(assertionText) + bodyAllowance
 	maxDenyBody     = jsonBytes(cockpitapi.ApprovalMaxReasonBytes) + bodyAllowance
 	maxStatusBody   = int64(bodyAllowance) // at, check and state: fixed shapes only

@@ -17,7 +17,7 @@ import {
   type Enrolment,
   type EnrolmentCompletion,
 } from "../generated/cockpitapi";
-import { lifeEnd, type ApprovalWithHints } from "../approvals/model";
+import { lifeEnd } from "../approvals/model";
 import { serverNow } from "../lib/time";
 import { request } from "./http";
 
@@ -35,7 +35,7 @@ export function approvalsWakeKeys(id: string | undefined): QueryKey[] {
   return id ? [pendingApprovalsKey, decidedApprovalsKey, approvalKey(id)] : [approvalsKey];
 }
 
-async function list(state: string, signal: AbortSignal): Promise<ApprovalWithHints[]> {
+async function list(state: string, signal: AbortSignal): Promise<Approval[]> {
   const r = await request<ApprovalListResponse>("approvals.list", { query: { [QueryState]: state, [QueryLimit]: String(ApprovalListMaxLimit) }, signal });
   return Array.isArray(r?.approvals) ? r.approvals : [];
 }
@@ -49,7 +49,7 @@ export function usePendingApprovals(enabled: boolean) {
  * Reads the pending list again when its earliest request runs out of time by the server's rule: no wake arrives for an
  * expiry, so without this the nav dot would stay on until something else woke the list.
  */
-export function useRereadAtLifeEnd(list: ApprovalWithHints[] | undefined): void {
+export function useRereadAtLifeEnd(list: Approval[] | undefined): void {
   const qc = useQueryClient();
   const ends = (list ?? []).map(lifeEnd).filter((t): t is number => t !== null);
   const next = ends.length ? Math.min(...ends) : null;
@@ -72,7 +72,7 @@ export function useApproval(id: string, enabled: boolean) {
   return useQuery({
     queryKey: approvalKey(id),
     enabled,
-    queryFn: ({ signal }) => request<ApprovalWithHints>("approvals.get", { params: { id }, signal }),
+    queryFn: ({ signal }) => request<Approval>("approvals.get", { params: { id }, signal }),
   });
 }
 

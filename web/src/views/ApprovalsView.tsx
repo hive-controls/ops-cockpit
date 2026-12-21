@@ -13,7 +13,7 @@ import { Glyph } from "../components/Icon";
 import { useAnnounce } from "../components/LiveRegion";
 import { EmptyState } from "../components/states";
 import { DateTime } from "../components/Time";
-import { ApprovalMaxReasonBytes, ApprovalStateDenied, ApprovalStatePending, type ApprovalAssertion, type Node } from "../generated/cockpitapi";
+import { ApprovalMaxReasonBytes, ApprovalStateDenied, ApprovalStatePending, type Approval, type ApprovalAssertion, type Node } from "../generated/cockpitapi";
 import { bodyText } from "../lib/text";
 import {
   clockNote,
@@ -24,7 +24,6 @@ import {
   printableAscii,
   sentLine,
   statusWords,
-  type ApprovalWithHints,
 } from "../approvals/model";
 import { CommandBox, CommandLength, Countdown, LastSeen, useCountdown, useSeenOnce } from "../approvals/parts";
 import { approveWithPasskey, PasskeyError } from "../approvals/webauthn";
@@ -53,7 +52,7 @@ function postFailure(e: unknown): string {
   return "The answer was not stored.";
 }
 
-function Facts({ a }: { a: ApprovalWithHints }) {
+function Facts({ a }: { a: Approval }) {
   return (
     <dl className="card__fields">
       <dt>Repository</dt>
@@ -74,7 +73,7 @@ function Facts({ a }: { a: ApprovalWithHints }) {
   );
 }
 
-function Rules({ a }: { a: ApprovalWithHints }) {
+function Rules({ a }: { a: Approval }) {
   const rules = Array.isArray(a.rules) ? a.rules : [];
   return (
     <div>
@@ -91,7 +90,7 @@ function Rules({ a }: { a: ApprovalWithHints }) {
   );
 }
 
-function MachineLine({ a, nodes }: { a: ApprovalWithHints; nodes: Node[] | undefined }) {
+function MachineLine({ a, nodes }: { a: Approval; nodes: Node[] | undefined }) {
   return (
     <div className="approval__machine">
       <span className="approval__machine-id">
@@ -108,7 +107,7 @@ function MachineLine({ a, nodes }: { a: ApprovalWithHints; nodes: Node[] | undef
 }
 
 /** One pending request (flow step 5). */
-function PendingCard({ a, nodes, onSent }: { a: ApprovalWithHints; nodes: Node[] | undefined; onSent: (id: string, s: Sent) => void }) {
+function PendingCard({ a, nodes, onSent }: { a: Approval; nodes: Node[] | undefined; onSent: (id: string, s: Sent) => void }) {
   const qc = useQueryClient();
   const announce = useAnnounce();
   const headId = useId();
@@ -175,9 +174,9 @@ function PendingCard({ a, nodes, onSent }: { a: ApprovalWithHints; nodes: Node[]
 
   let blocked: string | null = null;
   if (admin) blocked = "No machine acts on an admin upload, so it cannot be approved. You can refuse it.";
+  else if (!hints) blocked = "This request carries no passkey ids, so it cannot be approved here. You can refuse it.";
   else if (expired) blocked = "This request has expired. The machine can ask again.";
   else if (!ascii) blocked = "This command holds characters outside printable ASCII. No machine sends such a request: do not approve it.";
-  else if (!hints) blocked = "This server did not send which passkeys the machine holds, so it cannot be approved here. Use the terminal: opskit override.";
   else if (!seenEnd) blocked = "Read the whole command first: Approve is enabled once its end has been on screen.";
 
   return (
@@ -209,7 +208,7 @@ function PendingCard({ a, nodes, onSent }: { a: ApprovalWithHints; nodes: Node[]
         </p>
       ) : null}
       <div className="approval__actions">
-        {admin ? null : (
+        {admin || !hints ? null : (
           <button type="button" className="btn btn--primary" disabled={blocked !== null || busy !== null} aria-describedby={blocked ? `${headId}-why` : undefined} onClick={() => void approve()}>
             <Glyph name="lock" />
             {busy === "approve" ? "Waiting for the passkey…" : "Approve with passkey"}
@@ -277,7 +276,7 @@ function SentCard({ id, sent, nodes }: { id: string; sent: Sent; nodes: Node[] |
   );
 }
 
-function Statuses({ a }: { a: ApprovalWithHints }) {
+function Statuses({ a }: { a: Approval }) {
   const ms = Array.isArray(a.machine_status) ? a.machine_status : [];
   if (ms.length === 0) return null;
   return (
@@ -293,7 +292,7 @@ function Statuses({ a }: { a: ApprovalWithHints }) {
 }
 
 /** One request that left pending (flow step 7), plain. */
-function DecidedItem({ a }: { a: ApprovalWithHints }) {
+function DecidedItem({ a }: { a: Approval }) {
   return (
     <li className="card approval approval--decided">
       <div className="approval__machine">

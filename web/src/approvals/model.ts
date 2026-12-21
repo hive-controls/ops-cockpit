@@ -18,17 +18,11 @@ import {
 import { parseTime } from "../lib/time";
 
 /**
- * The two browser hints of contract 1.10 (ApprovalUpload.RPID and CredentialIDs): the machine's pinned RP ID and its
- * credential ids. The page passes them to the passkey prompt and checks nothing against them.
+ * The two browser hints of contract 1.10 (rp_id and credential_ids): the machine's pinned RP ID and its credential ids.
+ * The page passes them to the passkey prompt and checks nothing against them. A request stored before 1.10 reads
+ * rp_id "" and credential_ids []: it cannot be signed here, so this returns null.
  */
-export interface ApprovalHints {
-  rp_id?: string;
-  credential_ids?: string[] | null;
-}
-export type ApprovalWithHints = Approval & ApprovalHints;
-
-/** The hints when the request carries usable ones; null for a request from a server that does not return them. */
-export function hintsOf(a: ApprovalWithHints): { rpId: string; credentialIds: string[] } | null {
+export function hintsOf(a: Pick<Approval, "rp_id" | "credential_ids">): { rpId: string; credentialIds: string[] } | null {
   const ids = Array.isArray(a.credential_ids) ? a.credential_ids.filter((x): x is string => typeof x === "string" && x !== "") : [];
   if (typeof a.rp_id !== "string" || a.rp_id === "" || ids.length === 0) return null;
   return { rpId: a.rp_id, credentialIds: ids };

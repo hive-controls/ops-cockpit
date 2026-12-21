@@ -6,14 +6,14 @@ import { FULL_META, metaWith } from "../../tests/fixtures";
 import { renderApp } from "../../tests/render";
 import { exampleApproval } from "../../tests/approvalsFixtures";
 import { installFakeIntersection, installFakeWebauthn } from "../../tests/fakeWebauthn";
-import type { ApprovalWithHints } from "../approvals/model";
+import type { Approval } from "../generated/cockpitapi";
 
 const META = metaWith([...(FULL_META.capabilities ?? []), "approvals"]);
 const param = (c: Call, k: string) => new URL(c.url, "http://x").searchParams.get(k);
 const approvalCalls = (calls: Call[]) => calls.filter((c) => c.url.startsWith("/v1/approval"));
 
 /** A fake approvals server: pending and decided lists from `rows`, one request by id, approve and deny as given. */
-function server(rows: ApprovalWithHints[], extra: Record<string, Reply | ((c: Call) => Reply)> = {}) {
+function server(rows: Approval[], extra: Record<string, Reply | ((c: Call) => Reply)> = {}) {
   const net = mockNetwork(
     {
       "GET /v1/meta": { json: META },
@@ -115,16 +115,14 @@ describe("a pending request", () => {
     expect(within(card).getByRole("button", { name: "Refuse" })).toBeEnabled();
   });
 
-  it("a request with no hints (a server before contract 1.10) cannot be approved here, and says so", async () => {
-    const a = exampleApproval();
-    delete a.rp_id;
-    delete a.credential_ids;
-    server([a]);
+  it("a request stored before contract 1.10 (no passkey ids) has no Approve, says so in one line, and can be refused", async () => {
+    server([exampleApproval({ rp_id: "", credential_ids: [] })]);
     renderApp("/approvals");
-    await screen.findByRole("article", { name: "Request from M1" });
+    const card = await screen.findByRole("article", { name: "Request from M1" });
     act(() => io.showAll());
-    expect(approveButton()).toBeDisabled();
-    expect(screen.getByText(/did not send which passkeys the machine holds/)).toBeInTheDocument();
+    expect(within(card).queryByRole("button", { name: /Approve/ })).toBeNull();
+    expect(within(card).getByText("This request carries no passkey ids, so it cannot be approved here. You can refuse it.")).toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "Refuse" })).toBeEnabled();
   });
 
   it("a command with a character outside printable ASCII cannot be approved, and says so", async () => {

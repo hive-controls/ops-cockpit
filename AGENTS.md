@@ -2,7 +2,7 @@
 
 - **What this is:** ops-cockpit, the optional control plane for machines running `ops-kit`: one Go binary (`./cmd/ops-cockpit`) serving the HTTP API and an embedded single-page app. The kit works fully without it.
 - **Architecture source of truth:** ADR-0007 in the `ops-kit` repository, `docs/adr/0007-cockpit-v2-control-plane.md`, with the UI spec at `docs/north-star/cockpit-v2-ui-spec.md` and the review charter at `docs/north-star/review-charter.md`. Changes are reviewed against all three. When this repository and the ADR disagree, fix one of them in the same change. Human docs: `README.md`, `docs/reference.md` (settings, routes, limits, behaviour), `docs/deployment.md`, `docs/rooms-design.md`, `SECURITY.md` (trust model and limits): a change of behaviour updates the one place that states it.
-- **Stack:** Go (version in `go.mod`), standard-library `flag` dispatch, `net/http` `ServeMux` patterns, `modernc.org/sqlite`, `go:embed` for the app. The wire contract is `github.com/hive-controls/ops-kit/cockpitapi` (contract 1.9).
+- **Stack:** Go (version in `go.mod`), standard-library `flag` dispatch, `net/http` `ServeMux` patterns, `modernc.org/sqlite`, `go:embed` for the app. The wire contract is `github.com/hive-controls/ops-kit/cockpitapi` (contract 1.10).
 
 ## Layout
 
@@ -63,7 +63,7 @@ The content-security policy is strict and same-origin: `script-src 'self'`, `sty
 ## Known gaps (decided, not in the current scope)
 
 - No write quota per machine. Retention does not cover open rooms' transcripts, ended turns, room requests, approval requests or enrolments (those are never deleted), and the web app cannot show its state (the contract has no field for it).
-- UI: Armoury, architecture, approvals (the server side of contract 1.9 is served; no screen yet); the `parity.json` check does not verify CLI verbs against `opskit help` (the kit is not available to this repository's CI).
+- UI: Armoury, architecture (the Approvals screen and enrolment page exist; nothing acts on an answer until `opskit`'s machine side is released); the `parity.json` check does not verify CLI verbs against `opskit help` (the kit is not available to this repository's CI).
 - TLS certificate reload without restart.
 - `If-None-Match` with a list of ETags (only a single exact ETag revalidates).
 - Per-feature config files (only the sessions lane adds settings, in `internal/config`).

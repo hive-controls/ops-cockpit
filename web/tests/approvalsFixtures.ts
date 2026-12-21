@@ -1,10 +1,9 @@
 // Phone approval test data: made-up machines, commands and keys only.
-import type { Enrolment } from "../src/generated/cockpitapi";
-import type { ApprovalWithHints } from "../src/approvals/model";
+import type { Approval, Enrolment } from "../src/generated/cockpitapi";
 
 const b64 = (n: number, fill: number) => btoa(String.fromCharCode(...new Array(n).fill(fill))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
-export function exampleApproval(over: Partial<ApprovalWithHints> = {}): ApprovalWithHints {
+export function exampleApproval(over: Partial<Approval> = {}): Approval {
   const now = Date.now();
   return {
     approval_code: "1a2b3c4d",

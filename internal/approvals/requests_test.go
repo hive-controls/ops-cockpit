@@ -447,7 +447,8 @@ func TestLogsCarryNoContent(t *testing.T) {
 		t.Fatalf("the log does not name the request id: %s", logs)
 	}
 	for _, secret := range []string{up.CommandText, "topic-secret", "repo-secret", "folder-secret", "label-secret", "reason-secret",
-		as.ClientDataJSON, as.Signature, as.CredentialID, as.AuthenticatorData, up.Challenge, in.RegChallenge} {
+		as.ClientDataJSON, as.Signature, as.CredentialID, as.AuthenticatorData, up.Challenge, in.RegChallenge,
+		"rp-secret", up.CredentialIDs[0], up.CredentialIDs[1]} {
 		if strings.Contains(logs, secret) {
 			t.Errorf("the log carries %q", secret)
 		}
