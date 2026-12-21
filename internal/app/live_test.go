@@ -22,6 +22,7 @@ import (
 	"github.com/hive-controls/ops-cockpit/internal/session"
 	"github.com/hive-controls/ops-cockpit/internal/store"
 	"github.com/hive-controls/ops-cockpit/internal/stream"
+	"github.com/hive-controls/ops-cockpit/internal/webpush"
 	"github.com/hive-controls/ops-kit/cockpitapi"
 )
 
@@ -54,6 +55,11 @@ type liveOpts struct {
 	// approvals turns the approvals lane on; tiers adds the static shared
 	// machine token and the admin token to the read token.
 	approvals, tiers bool
+	// push, when set, turns web push on with this sender in place of the
+	// real one (approvals must be on too).
+	push webpush.Pusher
+	// dir is the data directory; empty: a new temporary one.
+	dir string
 }
 
 func startLive(t *testing.T) *live { return startLiveWith(t, liveOpts{}) }
@@ -65,12 +71,19 @@ func startLiveWith(t *testing.T, o liveOpts) *live {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &live{t: t, dir: t.TempDir(), origin: "http://" + ln.Addr().String(),
+	dir := o.dir
+	if dir == "" {
+		dir = t.TempDir()
+	}
+	w := &live{t: t, dir: dir, origin: "http://" + ln.Addr().String(),
 		read: strings.Repeat("r", auth.MinTokenLength), login: strings.Repeat("l", auth.MinTokenLength), served: make(chan error, 1)}
 	cfg := config.Config{Mode: cockpitapi.MetaModeFleet, DataDir: w.dir, Listen: ln.Addr().String(), PublicOrigin: w.origin,
 		LoginSecret: config.Secret(w.login), Sources: map[string]string{"LOGIN_SECRET": config.SourceEnvironment},
 		SessionIdleTimeout: config.DefaultSessionIdleTimeout, SessionMaxLifetime: config.DefaultSessionMaxLifetime,
 		Approvals: o.approvals}
+	if o.push != nil {
+		cfg.WebPush, cfg.WebPushContact = true, "mailto:ops@example.com"
+	}
 	if o.tiers {
 		w.shared, w.admin = strings.Repeat("s", auth.MinTokenLength), strings.Repeat("a", auth.MinTokenLength)
 	}
@@ -85,12 +98,14 @@ func startLiveWith(t *testing.T, o liveOpts) *live {
 		st = stream.NewWithPingInterval(o.ping)
 	}
 	sess := session.New(cfg)
-	feats := features(cfg, st, sess)
+	wp := webpush.New(cfg, o.push)
+	feats := features(cfg, st, sess, wp)
 	w.db, err = openStore(context.Background(), w.dir, feats, quiet, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = w.db.Close() })
+	t.Cleanup(wp.Close) // after the server stops, before the database closes
 	if err := sess.Open(w.db); err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +116,7 @@ func startLiveWith(t *testing.T, o liveOpts) *live {
 	}
 	vs := sess.Verifiers()
 	w.toks = vs[0].(*session.Tokens)
-	srv, err := server.New(server.Options{Deps: newDeps(cfg, quiet, w.db, append(auth.Chain{static}, vs...), st, sess),
+	srv, err := server.New(server.Options{Deps: newDeps(cfg, quiet, w.db, append(auth.Chain{static}, vs...), st, sess, wp.Notifier()),
 		Features: feats, Version: "test", ShutdownTimeout: 5 * time.Second})
 	if err != nil {
 		t.Fatal(err)

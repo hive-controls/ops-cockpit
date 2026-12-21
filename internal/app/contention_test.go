@@ -13,10 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hive-controls/ops-cockpit/internal/config"
-	"github.com/hive-controls/ops-cockpit/internal/session"
 	"github.com/hive-controls/ops-cockpit/internal/store"
-	"github.com/hive-controls/ops-cockpit/internal/stream"
 )
 
 // TestWriteContention mixes the three write lanes against one running server
@@ -62,7 +59,7 @@ func TestWriteContention(t *testing.T) {
 	w := startLive(t)
 	// The outside writer: a second handle on the same file, as another
 	// process has.
-	other, err := openStore(context.Background(), w.dir, features(config.Config{}, stream.New(), session.New(config.Config{})),
+	other, err := openStore(context.Background(), w.dir, offFeatures(),
 		slog.New(slog.NewTextHandler(io.Discard, nil)), true)
 	if err != nil {
 		t.Fatal(err)

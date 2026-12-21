@@ -11,6 +11,7 @@ import (
 	"github.com/hive-controls/ops-cockpit/internal/session"
 	"github.com/hive-controls/ops-cockpit/internal/store"
 	"github.com/hive-controls/ops-cockpit/internal/stream"
+	"github.com/hive-controls/ops-cockpit/internal/webpush"
 	"github.com/hive-controls/ops-kit/cockpitapi"
 )
 
@@ -23,7 +24,7 @@ func TestRoomsMigrateAnExistingDatabase(t *testing.T) {
 	dir := t.TempDir()
 	cfg := config.Config{Mode: cockpitapi.MetaModeFleet, DataDir: dir, PublicOrigin: "http://127.0.0.1:8740",
 		SessionIdleTimeout: config.DefaultSessionIdleTimeout, SessionMaxLifetime: config.DefaultSessionMaxLifetime}
-	all := features(cfg, stream.New(), session.New(cfg))
+	all := features(cfg, stream.New(), session.New(cfg), webpush.New(cfg, nil))
 	var before []feature.Feature // the feature list of the previous main
 	for _, f := range all {
 		if f.Name != "rooms" {

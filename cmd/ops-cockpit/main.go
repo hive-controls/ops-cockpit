@@ -45,6 +45,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return runToken(ctx, args[1:], getenv, stdout, stderr)
 	case "nodes":
 		return runNodes(ctx, args[1:], getenv, stdout, stderr)
+	case "web-push":
+		return runWebPush(ctx, args[1:], getenv, stdout, stderr)
 	case "backup":
 		return runBackup(ctx, args[1:], getenv, stdout, stderr)
 	case "prune":
@@ -74,6 +76,7 @@ Commands:
   serve      Serve the HTTP API and web app (ops-cockpit serve -h for settings)
   token      Issue, list and revoke per-machine tokens (ops-cockpit token help)
   nodes      Forget a machine's stored inventory (ops-cockpit nodes help)
+  web-push   List and forget the browsers subscribed to web push (ops-cockpit web-push help)
   backup     Write a consistent copy of the database, while the server runs (ops-cockpit backup help)
   prune      Count old data by the retention ages; remove it with --yes (ops-cockpit prune -h)
   import     Check an export file of memory or bus rows; write it with --apply (ops-cockpit import help)

@@ -19,6 +19,7 @@ import (
 	"github.com/hive-controls/ops-cockpit/internal/server"
 	"github.com/hive-controls/ops-cockpit/internal/session"
 	"github.com/hive-controls/ops-cockpit/internal/stream"
+	"github.com/hive-controls/ops-cockpit/internal/webpush"
 	"github.com/hive-controls/ops-kit/cockpitapi"
 )
 
@@ -43,7 +44,7 @@ func TestHumanSessionReachesTheStream(t *testing.T) {
 
 	st := stream.New()
 	sess := session.New(cfg)
-	feats := features(cfg, st, sess)
+	feats := features(cfg, st, sess, webpush.New(cfg, nil))
 	db, err := openStore(context.Background(), dir, feats, quiet, true)
 	if err != nil {
 		t.Fatal(err)

@@ -175,6 +175,7 @@ func (s *service) handleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var out cockpitapi.Approval
+	var until time.Time
 	created := false
 	if !s.write(w, r, "upload", func(ctx context.Context, tx *sql.Tx) error {
 		// 5a: a request id the server holds.
@@ -221,7 +222,7 @@ func (s *service) handleUpload(w http.ResponseWriter, r *http.Request) {
 			ref.retryAfter = retryAfter(oldest.Int64, now)
 			return ref
 		}
-		until := lifeEnd(up.ExpiresAt, now, cockpitapi.ApprovalMaxTTLSeconds)
+		until = lifeEnd(up.ExpiresAt, now, cockpitapi.ApprovalMaxTTLSeconds)
 		if _, err := tx.ExecContext(ctx, `INSERT INTO approvals_requests (request_id, machine_id, uploader,
 			approval_code, challenge, command_digest, command_text, created_at, expires_at, folder, harness,
 			repo_name, rules, session_hint, rp_id, credential_ids, received_at, received_ns, pending_until_ns, state)
@@ -247,6 +248,7 @@ func (s *service) handleUpload(w http.ResponseWriter, r *http.Request) {
 	s.log.Info("approvals: request stored", "request_id", out.RequestID, "machine_id", out.MachineID,
 		"uploader", out.Uploader, "state", out.State)
 	s.publish(out.RequestID)
+	s.notifyWaiting(out, until, now)
 	httpapi.WriteJSON(w, http.StatusCreated, out)
 }
 

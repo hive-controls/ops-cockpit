@@ -126,11 +126,32 @@ func (h *holders) issue(id string) {
 	h.mu.Unlock()
 }
 
+// notices records what the lane tells its feature.Notifier.
+type notices struct {
+	mu  sync.Mutex
+	got []string // "request_id machine_id life_end"
+}
+
+func (n *notices) ApprovalWaiting(requestID, machineID string, lifeEnd time.Time) {
+	n.mu.Lock()
+	n.got = append(n.got, requestID+" "+machineID+" "+lifeEnd.UTC().Format(time.RFC3339Nano))
+	n.mu.Unlock()
+}
+
+func (n *notices) take() []string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	out := n.got
+	n.got = nil
+	return out
+}
+
 type env struct {
 	t     *testing.T
 	h     http.Handler
 	clock *clock
 	wakes *wakes
+	notes *notices
 	hold  *holders
 	db    *store.DB
 	logs  *bytes.Buffer
@@ -146,14 +167,14 @@ func newEnv(t *testing.T) *env {
 // newEnvAt is newEnv over the database in dir, made if it is not there.
 func newEnvAt(t *testing.T, dir string) *env {
 	t.Helper()
-	e := &env{t: t, clock: &clock{now: time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)}, wakes: &wakes{},
+	e := &env{t: t, clock: &clock{now: time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)}, wakes: &wakes{}, notes: &notices{},
 		hold: &holders{ids: map[string]bool{"m1": true, "m2": true}}, logs: &bytes.Buffer{}}
 	f := newFeature(true, e.clock.Now)
 	e.db = storetest.Open(t, dir, store.MigrationSet{Owner: f.Name, FS: f.Migrations})
 	t.Cleanup(func() { _ = e.db.Close() })
 	log := slog.New(slog.NewTextHandler(&lockedWriter{w: e.logs}, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	rt := httpapi.NewRouter(testVerifier{}, log)
-	f.Register(rt, feature.Deps{DB: e.db, Logger: log, Publisher: e.wakes, MachineTokens: e.hold, BaseContext: context.Background()})
+	f.Register(rt, feature.Deps{DB: e.db, Logger: log, Publisher: e.wakes, MachineTokens: e.hold, Notifier: e.notes, BaseContext: context.Background()})
 	e.h = rt
 	return e
 }

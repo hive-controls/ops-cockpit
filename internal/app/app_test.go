@@ -18,15 +18,16 @@ import (
 	"github.com/hive-controls/ops-cockpit/internal/server"
 	"github.com/hive-controls/ops-cockpit/internal/session"
 	"github.com/hive-controls/ops-cockpit/internal/stream"
+	"github.com/hive-controls/ops-cockpit/internal/webpush"
 	"github.com/hive-controls/ops-kit/cockpitapi"
 )
 
 func TestWiringOrderIsFixed(t *testing.T) {
 	var names []string
-	for _, f := range features(config.Config{}, stream.New(), session.New(config.Config{})) {
+	for _, f := range offFeatures() {
 		names = append(names, f.Name)
 	}
-	if got := strings.Join(names, ","); got != "session,bus,memory,nodes,rooms,approvals,stream,retention" {
+	if got := strings.Join(names, ","); got != "session,bus,memory,nodes,rooms,approvals,webpush,stream,retention" {
 		t.Fatalf("wiring order %s", got)
 	}
 }
@@ -71,7 +72,7 @@ func TestUnservedRoutesAndCapabilities(t *testing.T) {
 	if err := sess.Open(db); err != nil {
 		t.Fatal(err)
 	}
-	feats := features(cfg, st, sess)
+	feats := features(cfg, st, sess, webpush.New(cfg, nil))
 
 	recorded := http.NewServeMux()
 	union := map[string]bool{}

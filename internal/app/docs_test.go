@@ -24,6 +24,7 @@ func TestLanePackageDocsAreIntact(t *testing.T) {
 		{"rooms", "# Write rules"},
 		{"session", "# Server secrets"},
 		{"stream", ""},
+		{"webpush", "# Logging"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			files, err := filepath.Glob(filepath.Join("..", c.name, "*.go"))

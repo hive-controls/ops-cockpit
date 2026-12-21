@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -20,6 +21,8 @@ import (
 //   - the address rule runs in net.Dialer.Control, after the name is
 //     resolved and before each connect, on the address actually connected
 //     to, so it also holds against DNS rebinding;
+//   - the same check refuses the server's own networks: an address of one
+//     of its interfaces or inside an interface's prefix (localNets);
 //   - no redirects: a 3xx is the answer, never followed;
 //   - no proxy: a proxy would hide the real target from the address rule;
 //   - short timeouts, and a bounded read of the answer (sender.go).
@@ -31,6 +34,9 @@ const (
 	maxResponseBytes = 4 << 10
 	// maxHeaderBytes bounds the answer's header block.
 	maxHeaderBytes = 16 << 10
+	// localRefresh is how long the list of the server's own networks is kept
+	// before it is read again.
+	localRefresh = 30 * time.Second
 )
 
 // errAddress is wrapped by every refusal of the address rule.
@@ -94,6 +100,12 @@ func checkAddr(a netip.Addr) error {
 		return checkV4(a, a)
 	}
 	b := a.As16()
+	// An ISATAP interface id (RFC 5214: ::0:5efe:a.b.c.d or
+	// ::200:5efe:a.b.c.d) carries an IPv4 address that a router of the
+	// server's own network may forward to: refused whatever that address is.
+	if (b[8] == 0x00 || b[8] == 0x02) && b[9] == 0 && b[10] == 0x5e && b[11] == 0xfe {
+		return fmt.Errorf("%w: %s has an ISATAP interface id", errAddress, a)
+	}
 	switch {
 	case nat64Lcl.Contains(a):
 		return fmt.Errorf("%w: %s is local-use NAT64", errAddress, a)
@@ -136,7 +148,101 @@ func controlAddress(network, address string, _ syscall.RawConn) error {
 	if ap.Port() != 443 {
 		return fmt.Errorf("%w: port %d", errAddress, ap.Port())
 	}
-	return checkAddr(ap.Addr())
+	if err := checkAddr(ap.Addr()); err != nil {
+		return err
+	}
+	return local.check(ap.Addr())
+}
+
+// localNets is the server's own networks: every address of its interfaces,
+// with the prefix it is configured with (net.InterfaceAddrs). An address
+// equal to one or inside one is refused, so the sender reaches neither the
+// server's own public addresses nor a host of its own network that has a
+// global address (a home network's IPv6, for example). It does not close a
+// global prefix that is routed to the server's network some other way; an
+// egress firewall closes that. The list is read again after localRefresh;
+// when it cannot be read, every connect is refused.
+type localNets struct {
+	read    func() ([]net.Addr, error)
+	refresh time.Duration
+	now     func() time.Time
+
+	mu       sync.Mutex
+	at       time.Time
+	prefixes []netip.Prefix
+}
+
+// local is the production list.
+var local = &localNets{read: net.InterfaceAddrs, refresh: localRefresh, now: time.Now}
+
+func (l *localNets) check(a netip.Addr) error {
+	ps, err := l.list()
+	if err != nil {
+		return fmt.Errorf("%w: the server's own addresses could not be read", errAddress)
+	}
+	a = a.Unmap().WithZone("")
+	for _, p := range ps {
+		if p.Contains(a) {
+			return fmt.Errorf("%w: %s is on a network of this server", errAddress, a)
+		}
+	}
+	return nil
+}
+
+// list returns the kept prefixes, read again when they are older than
+// l.refresh. A failed read is not kept.
+func (l *localNets) list() ([]netip.Prefix, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	if l.prefixes != nil && now.Sub(l.at) < l.refresh && !now.Before(l.at) {
+		return l.prefixes, nil
+	}
+	addrs, err := l.read()
+	if err != nil {
+		return nil, err
+	}
+	ps := make([]netip.Prefix, 0, len(addrs))
+	for _, a := range addrs {
+		if p, ok := addrPrefix(a); ok {
+			ps = append(ps, p)
+		}
+	}
+	l.prefixes, l.at = ps, now
+	return ps, nil
+}
+
+// addrPrefix is the prefix of one interface address: its network for an
+// *net.IPNet, the address alone for an *net.IPAddr.
+func addrPrefix(a net.Addr) (netip.Prefix, bool) {
+	var ip net.IP
+	bits := -1
+	switch v := a.(type) {
+	case *net.IPNet:
+		ip = v.IP
+		ones, size := v.Mask.Size()
+		if size == 0 {
+			return netip.Prefix{}, false
+		}
+		bits = ones
+		if ip4 := ip.To4(); ip4 != nil && size == 128 {
+			bits = ones - 96 // a 16-byte mask over an IPv4 address
+		}
+	case *net.IPAddr:
+		ip = v.IP
+	default:
+		return netip.Prefix{}, false
+	}
+	addr, ok := netip.AddrFromSlice(ip)
+	if !ok {
+		return netip.Prefix{}, false
+	}
+	addr = addr.Unmap()
+	if bits < 0 || bits > addr.BitLen() {
+		bits = addr.BitLen()
+	}
+	p, err := addr.Prefix(bits)
+	return p, err == nil
 }
 
 // guardedDialer is the production dialer.
