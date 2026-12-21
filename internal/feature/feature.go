@@ -213,3 +213,34 @@ func (t *Tally) Add(o Tally) {
 		t.Newest = o.Newest
 	}
 }
+
+// ImportOutcome is what ops-cockpit import did, or would do, with one row of
+// an export file.
+type ImportOutcome string
+
+// The outcomes of one imported row.
+const (
+	// ImportInserted: the row was stored (or, in a dry run, would be).
+	ImportInserted ImportOutcome = "inserted"
+	// ImportUnchanged: a row with this id is stored already with the same
+	// content; nothing was written.
+	ImportUnchanged ImportOutcome = "unchanged"
+	// ImportRejected: the row was not stored; Reason says why.
+	ImportRejected ImportOutcome = "rejected"
+)
+
+// ImportResult is the outcome of one imported row. A lane that imports rows
+// (memory.Import, bus.Import) returns one per row, in order.
+type ImportResult struct {
+	Outcome ImportOutcome
+	// Reason names the rule a rejected row broke, in fixed text: it never
+	// holds the row's content. "" unless Outcome is ImportRejected.
+	Reason string
+}
+
+// VerifyResult is what ops-cockpit import --verify found for one row: the
+// stored row against the file's. Problem is "" when they agree; otherwise it
+// says what differs, in fixed text naming fields and never their values.
+type VerifyResult struct {
+	Problem string
+}

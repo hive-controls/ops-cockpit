@@ -49,6 +49,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return runBackup(ctx, args[1:], getenv, stdout, stderr)
 	case "prune":
 		return runPrune(ctx, args[1:], getenv, stdout, stderr)
+	case "import":
+		return runImport(ctx, args[1:], getenv, stdout, stderr)
 	case "version", "--version", "-v":
 		fmt.Fprintf(stdout, "ops-cockpit %s (%s %s) contract %s\n", version, commit, date, cockpitapi.ContractVersion)
 		return 0
@@ -74,6 +76,7 @@ Commands:
   nodes      Forget a machine's stored inventory (ops-cockpit nodes help)
   backup     Write a consistent copy of the database, while the server runs (ops-cockpit backup help)
   prune      Count old data by the retention ages; remove it with --yes (ops-cockpit prune -h)
+  import     Check an export file of memory or bus rows; write it with --apply (ops-cockpit import help)
   version    Print version and wire-contract version`)
 }
 
