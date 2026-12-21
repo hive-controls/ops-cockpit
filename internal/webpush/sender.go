@@ -186,7 +186,8 @@ func (s *Sender) Send(ctx context.Context, sub Subscription, msg Message) (Resul
 	}
 	u, err := url.Parse(sub.Endpoint)
 	if err != nil {
-		return Result{}, err
+		// Never the *url.Error itself: it quotes the whole endpoint.
+		return Result{}, refuseEndpoint("not a URL")
 	}
 	host := strings.ToLower(u.Hostname())
 	if msg.Expires.Sub(s.now()) < time.Second {

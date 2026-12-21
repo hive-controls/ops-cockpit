@@ -2,6 +2,7 @@ package webpush
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -251,6 +252,9 @@ func TestClientHasNoProxyAndFollowsNoRedirect(t *testing.T) {
 	}
 	if tr.TLSHandshakeTimeout != handshakeTimeout || tr.TLSHandshakeTimeout > 5*time.Second {
 		t.Errorf("TLS handshake timeout %v", tr.TLSHandshakeTimeout)
+	}
+	if tc := tr.TLSClientConfig; tc == nil || tc.InsecureSkipVerify || tc.MinVersion < tls.VersionTLS12 {
+		t.Error("the client skips certificate verification or accepts TLS below 1.2")
 	}
 	if tr.DisableCompression != true || tr.MaxResponseHeaderBytes != maxHeaderBytes {
 		t.Error("compression on or the header block unbounded")

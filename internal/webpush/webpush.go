@@ -8,10 +8,11 @@
 //
 // # The endpoint is a URL a browser hands the server
 //
-// So the sender could be pointed at any address. Two checks hold it to the
-// public push services. CheckEndpoint, when a subscription arrives and again
-// before each send: an absolute https URL, port 443, a DNS name, no user
-// info, no fragment, at most MaxEndpointBytes. Then, when the socket
+// So the sender could be pointed at any address. Two checks hold it to
+// public unicast addresses on port 443. CheckEndpoint, when a subscription
+// arrives and again before each send: an absolute https URL, port 443, a
+// DNS name, no user info, no fragment, at most MaxEndpointBytes. Then, when
+// the socket
 // connects, the address actually connected to must be public unicast: no
 // loopback, private, shared (CGNAT), link-local, unique-local, multicast,
 // unspecified, documentation or benchmarking address, also not when it is
@@ -19,6 +20,11 @@
 // check runs at connect time, a name that resolves to another address later
 // (DNS rebinding) is checked again. Redirects are never followed and no
 // proxy is used. The rules are in transport.go.
+//
+// What the checks do not refuse: a global address of the server's own
+// network, and the server's own public addresses. They are public unicast,
+// so an egress firewall, or a later check against the server's own
+// networks, has to close them.
 //
 // # One send
 //

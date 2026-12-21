@@ -70,6 +70,7 @@ type fixture struct {
 	browse *ecdh.PrivateKey
 	auth   []byte
 	sub    Subscription
+	dial   dialFunc // every connection goes to the fake push service
 
 	mu    sync.Mutex
 	reqs  []seen
@@ -93,7 +94,7 @@ func newFixture(t *testing.T, answer func(n int, w http.ResponseWriter, r *http.
 	pool := x509.NewCertPool()
 	pool.AddCert(f.srv.Certificate())
 	addr := f.srv.Listener.Addr().String()
-	dial := func(ctx context.Context, network, _ string) (net.Conn, error) {
+	f.dial = func(ctx context.Context, network, _ string) (net.Conn, error) {
 		var d net.Dialer
 		return d.DialContext(ctx, network, addr)
 	}
@@ -102,7 +103,7 @@ func newFixture(t *testing.T, answer func(n int, w http.ResponseWriter, r *http.
 		t.Fatal(err)
 	}
 	log := slog.New(slog.NewJSONHandler(&lockedWriter{w: f.logs}, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	f.s, err = newSender(key, testContact, log, dial, pool)
+	f.s, err = newSender(key, testContact, log, f.dial, pool)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -540,7 +541,7 @@ func TestNewSenderChecksKeyAndContact(t *testing.T) {
 			t.Errorf("%q refused: %v", c, err)
 		}
 	}
-	for _, c := range []string{"", "cockpit.example.com", "http://cockpit.example.com", "mailto:", "https://", "ftp://cockpit.example.com"} {
+	for _, c := range []string{"", "cockpit.example.com", "http://cockpit.example.com", "mailto:", "mailto:nobody", "https://", "ftp://cockpit.example.com"} {
 		if _, err := NewSender(key, c, nil); err == nil {
 			t.Errorf("contact %q accepted", c)
 		}
@@ -613,6 +614,7 @@ func TestLogNeverHoldsTheSecrets(t *testing.T) {
 	run(body(410, `{"reason":"Unregistered"}`), false)
 	run(body(400, `{"reason":"`+testPath+`"}`), false)
 	run(body(429, `{"reason":"Too<b>Many"}`), false)
+	run(body(400, `{"reason":"`+strings.Repeat("A", 41)+`"}`), false)
 	run(func(_ int, w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, testEndpoint+"/next", http.StatusFound)
 	}, false)
@@ -632,5 +634,90 @@ func TestLogNeverHoldsTheSecrets(t *testing.T) {
 	}
 	if strings.Contains(out, "Too<b>Many") || strings.Contains(out, "Too\\u003cb\\u003eMany") {
 		t.Error("a reason that is not letters was logged")
+	}
+	if strings.Contains(out, strings.Repeat("A", 41)) {
+		t.Error("a reason of 41 letters was logged")
+	}
+}
+
+// TestSendUsesAFreshSaltAndKeyPerMessage: with a repeated salt and one-time
+// key, two messages to one subscription would share the content key and the
+// nonce (AES-GCM nonce reuse).
+func TestSendUsesAFreshSaltAndKeyPerMessage(t *testing.T) {
+	f := newFixture(t, status(201))
+	f.send(time.Minute)
+	f.send(time.Minute)
+	reqs := f.requests()
+	if len(reqs) != 2 {
+		t.Fatalf("%d requests", len(reqs))
+	}
+	a, b := reqs[0].body, reqs[1].body
+	for i, body := range [][]byte{a, b} {
+		if len(body) != 86+wpcrypto.PaddedSize+16 {
+			t.Fatalf("body %d is %d octets, want 358", i, len(body))
+		}
+		if bytes.Equal(body[0:16], make([]byte, 16)) {
+			t.Errorf("body %d: the salt is all zero", i)
+		}
+	}
+	if bytes.Equal(a[0:16], b[0:16]) {
+		t.Error("two messages share the salt")
+	}
+	if bytes.Equal(a[21:86], b[21:86]) {
+		t.Error("two messages share the one-time key")
+	}
+}
+
+// TestSendVerifiesTheServerCertificate: on the system's roots the test
+// server's certificate is not trusted, so nothing reaches the server.
+func TestSendVerifiesTheServerCertificate(t *testing.T) {
+	f := newFixture(t, status(201))
+	signer, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := newSender(signer, testContact, slog.New(slog.DiscardHandler), f.dial, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Ten seconds of TTL: no retry, so no real wait.
+	r, err := s.Send(context.Background(), f.sub, Message{Payload: []byte("{}"), Expires: time.Now().Add(10 * time.Second)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Accepted || r.Failure != FailureUnreachable {
+		t.Fatalf("result %+v, want unreachable on an untrusted certificate", r)
+	}
+	if n := len(f.requests()); n != 0 {
+		t.Fatalf("the server saw %d requests", n)
+	}
+}
+
+// TestSendHonoursTheCallersCancel: the caller's context ends both the wait
+// before a retry and an attempt in progress, with the real wait.
+func TestSendHonoursTheCallersCancel(t *testing.T) {
+	block := func(_ int, _ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(5 * time.Second):
+		}
+	}
+	for name, answer := range map[string]func(int, http.ResponseWriter, *http.Request){
+		"the wait before the retry": status(503),
+		"an attempt":                block,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, answer)
+			f.s.wait = sleep
+			ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+			defer cancel()
+			start := time.Now()
+			if _, err := f.s.Send(ctx, f.sub, Message{Payload: []byte("{}"), Expires: f.clock.now().Add(time.Minute)}); err != nil {
+				t.Fatal(err)
+			}
+			if took := time.Since(start); took > time.Second {
+				t.Fatalf("Send took %v after a caller deadline of 150ms", took)
+			}
+		})
 	}
 }
