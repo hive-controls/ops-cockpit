@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import type { Plugin } from "vite";
+import { build, type Plugin, type Rolldown } from "vite";
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 
@@ -57,8 +57,47 @@ function recordBundledPackages(): Plugin {
   };
 }
 
+// The service worker (src/sw/sw.ts) is built after the app, as /sw.js: a fixed name (a browser finds its worker by
+// URL), one classic script (no module worker, no shared chunk with the app) made only of this repository's own code.
+// It must stay that small: a module from a package fails the build here.
+const swEntry = fileURLToPath(new URL("src/sw/sw.ts", import.meta.url));
+
+function serviceWorker(): Plugin {
+  return {
+    name: "service-worker",
+    apply: "build",
+    async closeBundle() {
+      const result = await build({
+        configFile: false,
+        logLevel: "warn",
+        publicDir: false,
+        build: {
+          outDir,
+          emptyOutDir: false,
+          copyPublicDir: false,
+          sourcemap: false,
+          target: "es2022",
+          lib: { entry: swEntry, formats: ["iife"], name: "cockpitServiceWorker", fileName: () => "sw.js" },
+        },
+      });
+      const outputs = (Array.isArray(result) ? result : [result]) as Rolldown.RolldownOutput[];
+      for (const o of outputs) {
+        for (const chunk of o.output) {
+          if (chunk.type !== "chunk") continue;
+          for (const id of Object.keys(chunk.modules)) {
+            const path = id.replaceAll("\\", "/");
+            if (!path.startsWith(webDir.replaceAll("\\", "/") + "src/") || path.includes("/node_modules/")) {
+              throw new Error(`the service worker bundles ${JSON.stringify(id)}: it may use only web/src code`);
+            }
+          }
+        }
+      }
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), keepPlaceholder(), recordBundledPackages()],
+  plugins: [react(), keepPlaceholder(), recordBundledPackages(), serviceWorker()],
   build: {
     outDir,
     emptyOutDir: true,

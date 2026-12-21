@@ -39,6 +39,12 @@
     { "action_id": "approvals.approve", "method": "POST", "route": "/v1/approvals/{id}/approve", "cli_verb": "opskit override (at the machine's own terminal)", "step": 7, "status": "existing" },
     { "action_id": "approvals.deny", "method": "POST", "route": "/v1/approvals/{id}/deny", "cli_verb": "opskit approvals deny <id>", "step": 7, "status": "existing" },
     { "action_id": "approvals.enrolment.get", "method": "GET", "route": "/v1/approval-enrolments/{id}", "cli_verb": "opskit approvals enroll", "step": 7, "status": "existing" },
-    { "action_id": "approvals.enrolment.complete", "method": "POST", "route": "/v1/approval-enrolments/{id}/complete", "cli_verb": "opskit approvals enroll", "step": 7, "status": "existing" }
+    { "action_id": "approvals.enrolment.complete", "method": "POST", "route": "/v1/approval-enrolments/{id}/complete", "cli_verb": "opskit approvals enroll", "step": 7, "status": "existing" },
+    { "action_id": "webpush.key", "method": "GET", "route": "/v1/web-push/key", "cli_verb": null, "step": 7, "status": "existing", "exempt": "transport plumbing: a browser's own notification channel" },
+    { "action_id": "webpush.subscribe", "method": "PUT", "route": "/v1/web-push/subscription", "cli_verb": null, "step": 7, "status": "existing", "exempt": "transport plumbing: a browser's own notification channel" },
+    { "action_id": "webpush.devices", "method": "POST", "route": "/v1/web-push/devices", "cli_verb": "ops-cockpit web-push list", "step": 7, "status": "existing" },
+    { "action_id": "webpush.test", "method": "POST", "route": "/v1/web-push/subscription/{id}/test", "cli_verb": null, "step": 7, "status": "existing", "exempt": "transport plumbing: a browser's own notification channel" },
+    { "action_id": "webpush.delete", "method": "DELETE", "route": "/v1/web-push/subscription/{id}", "cli_verb": "ops-cockpit web-push forget <id>", "step": 7, "status": "existing" },
+    { "action_id": "webpush.ack", "method": "POST", "route": "/v1/web-push/ack", "cli_verb": null, "step": 7, "status": "existing", "exempt": "transport plumbing: a device's delivery receipt, sent by the service worker" }
   ]
 }

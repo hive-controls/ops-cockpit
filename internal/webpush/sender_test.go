@@ -416,6 +416,9 @@ func TestSendTimeoutIsUnreachableAndRetried(t *testing.T) {
 	f := newFixture(t, func(n int, w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
+			// Close without an answer: a handler that returns gets an implicit
+			// 200, which can race the client's own close at its deadline.
+			panic(http.ErrAbortHandler)
 		case <-time.After(5 * time.Second):
 		}
 	})
@@ -618,7 +621,10 @@ func TestLogNeverHoldsTheSecrets(t *testing.T) {
 	run(func(_ int, w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, testEndpoint+"/next", http.StatusFound)
 	}, false)
-	run(func(_ int, w http.ResponseWriter, r *http.Request) { <-r.Context().Done() }, false)
+	run(func(_ int, w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+		panic(http.ErrAbortHandler) // no implicit 200 (TestSendTimeoutIsUnreachableAndRetried)
+	}, false)
 	run(status(201), true)
 
 	out := all.String()
@@ -699,6 +705,7 @@ func TestSendHonoursTheCallersCancel(t *testing.T) {
 	block := func(_ int, _ http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
+			panic(http.ErrAbortHandler) // no implicit 200 (TestSendTimeoutIsUnreachableAndRetried)
 		case <-time.After(5 * time.Second):
 		}
 	}

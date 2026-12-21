@@ -64,6 +64,19 @@ export function setRoomSeen(room: string, seq: number): void {
   if (Number.isInteger(seq) && seq > 0 && seq <= SEEN_MAX && seq > (getRoomSeen(room) ?? 0)) write(SEEN_PREFIX + room, String(seq));
 }
 
+// This browser's web push subscription id on the server (32 hexadecimal characters, from the server's answer): sent as
+// `replaces` when the browser subscribes again, and removed at turn-off and sign-out. Not a credential: every route that
+// uses it needs the signed-in person.
+const PUSH_DEVICE_KEY = "cockpit.webpush.device";
+
+export function getPushDevice(): string | undefined {
+  const v = read(PUSH_DEVICE_KEY);
+  return v !== null && /^[0-9a-f]{32}$/.test(v) ? v : undefined;
+}
+export function setPushDevice(id: string | undefined): void {
+  write(PUSH_DEVICE_KEY, id !== undefined && /^[0-9a-f]{32}$/.test(id) ? id : null);
+}
+
 function subscribe(fn: () => void): () => void {
   listeners.add(fn);
   return () => listeners.delete(fn);

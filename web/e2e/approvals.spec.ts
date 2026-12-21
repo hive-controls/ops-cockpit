@@ -1040,8 +1040,11 @@ test("without --approvals: no nav item, no route, and no approvals request", asy
     await page.goto("/fleet");
     await expect(page.getByRole("navigation", { name: "Primary" }).getByRole("link", { name: "Rooms" })).toBeVisible();
     await expect(page.getByRole("link", { name: /Approvals/ })).toHaveCount(0);
+    // The installed app starts at /approvals (manifest.json start_url), so a server without approvals sends it to its
+    // default view rather than Not Found (webpush.spec.ts); the other approvals paths stay Not Found.
     await page.goto("/approvals");
-    await expect(page.getByRole("heading", { level: 1, name: "Page not found" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: /Fleet/ })).toBeVisible();
+    expect(new URL(page.url()).pathname).toBe("/fleet");
     await page.goto(`/approvals/enrol/${hex(16)}`);
     await expect(page.getByRole("heading", { level: 1, name: "Page not found" })).toBeVisible();
     expect(asked).toEqual([]);
