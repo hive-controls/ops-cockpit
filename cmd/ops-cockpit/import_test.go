@@ -814,3 +814,22 @@ func TestImportBesideARunningServer(t *testing.T) {
 		t.Fatalf("verify bus: %s", out)
 	}
 }
+
+// TestTheDocumentedExampleImports: the example file in docs/reference.md
+// ("Import") is a valid export file whose rows all import.
+func TestTheDocumentedExampleImports(t *testing.T) {
+	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "reference.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, after, ok := strings.Cut(string(doc), "```jsonl\n")
+	example, _, ok2 := strings.Cut(after, "```")
+	if !ok || !ok2 {
+		t.Fatal("docs/reference.md has no jsonl example")
+	}
+	dir := freshDB(t)
+	code, out, errOut := importCmd(t, writeFile(t, []byte(strings.ReplaceAll(example, "\r\n", "\n"))), "--data-dir", dir, "--apply")
+	if code != 0 || !strings.Contains(out, "Imported: 2 inserted, 0 unchanged, 0 rejected.") {
+		t.Fatalf("%d\n%s\n%s", code, out, errOut)
+	}
+}

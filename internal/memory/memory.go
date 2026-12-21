@@ -59,7 +59,9 @@
 // entry; from any other machine it is 409, so one machine can never rewrite
 // another's history. The machine_id is decided by auth.BindMachine. The check
 // and the write are one transaction (the store opens transactions
-// IMMEDIATE), so two racing pushes cannot both win.
+// IMMEDIATE), so two racing pushes cannot both win. ops-cockpit import
+// stores entries of an export file through the same checks and insert, and
+// never changes a stored entry (Import, import.go, which states the rule).
 //
 // # Machine labels
 //

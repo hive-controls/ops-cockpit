@@ -176,7 +176,9 @@
 // stored, a claim won, a completion, a release that moved a message, and a
 // read mark that set read_at (which hides the message from the default
 // view). Duplicates, lost claims, no-op releases and repeat completions
-// change nothing and publish nothing.
+// change nothing and publish nothing. Messages that ops-cockpit import
+// stores (Import, import.go, which states the import rule) publish nothing
+// either.
 //
 // # Failure
 //
