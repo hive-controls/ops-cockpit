@@ -17,7 +17,7 @@ import { execFileSync } from "node:child_process";
 import { createHash, createPublicKey, randomBytes, verify } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, request as playwrightRequest, test, type APIRequestContext, type BrowserContext, type Page } from "@playwright/test";
+import { expect, request as playwrightRequest, test, type APIRequestContext, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import { origin, tls } from "./harness";
 import { call, cleanEnv, startReal, type Real } from "./realServer";
 
@@ -298,6 +298,7 @@ async function approveFlow(page: Page, machineId: string) {
   const card = page.getByRole("article", { name: `Request from ${machineId}` });
   await expect(card).toBeVisible();
   await card.locator(".cmd__end").scrollIntoViewIfNeeded();
+  await expectApprovable(card);
   await card.getByRole("button", { name: "Approve with passkey" }).click();
   await expect(page.getByText(`Sent; waiting for ${machineId} to check it.`)).toBeVisible();
   await shot(page, "sent");
@@ -339,6 +340,7 @@ async function approveFlow(page: Page, machineId: string) {
   await page.reload();
   const card2 = page.getByRole("article", { name: `Request from ${machineId}` });
   await card2.locator(".cmd__end").scrollIntoViewIfNeeded();
+  await expectApprovable(card2);
   await card2.getByRole("button", { name: "Approve with passkey" }).click();
   await expect(page.getByText(`Sent; waiting for ${machineId} to check it.`)).toBeVisible();
   expect((await call(m2, "POST", `/v1/approvals/${second.request_id}/status`, { state: "rejected", check: "V5", at: iso(Date.now()) })).status).toBe(204);
@@ -385,7 +387,7 @@ test("a pending card shows every field; a 1,024-character command with double an
   await expect(approve).toBeDisabled();
   await expect(card.getByText("Read the whole command first: Approve is enabled once its end has been on screen.")).toBeVisible();
   await card.locator(".cmd__end").scrollIntoViewIfNeeded();
-  await expect(approve).toBeEnabled();
+  await expectApprovable(card);
   await shot(page, "pending-end");
   await page.setViewportSize({ width: 1280, height: 900 });
   await shot(page, "pending-top");
@@ -432,6 +434,7 @@ test("a second decision: the server answers 409, the page reads the stored state
   await expect(card).toBeVisible();
   expect((await call(real.human, "POST", `/v1/approvals/${body.request_id}/deny`, { reason: "first answer" })).status).toBe(200);
   await card.locator(".cmd__end").scrollIntoViewIfNeeded();
+  await expectApprovable(card);
   await card.getByRole("button", { name: "Approve with passkey" }).click();
   await expect(page.getByText("Already answered: refused by a person.")).toBeVisible();
   expect(posts).toHaveLength(1);
@@ -518,6 +521,85 @@ async function clearPending() {
   for (const a of list) expect((await call(real.human, "POST", `/v1/approvals/${a.request_id}/deny`, {})).status).toBe(200);
 }
 
+/**
+ * What holds a card's Approve: the gate's four values, the line under the buttons, and two seconds of what the gate reads
+ * each frame (the buttons' place in the page, the scroll, the header, the banners, the live word, the countdown, and what
+ * is drawn at the end mark), each distinct frame once with how many frames it lasted.
+ */
+async function gateReport(card: Locator): Promise<string> {
+  // Nothing here waits for an element: a missing one is reported, not waited for.
+  const values = (await card.locator(".approval__actions[data-gate]").evaluateAll((els) => els.map((e) => e.getAttribute("data-gate")))).join(" | ") || "no buttons";
+  const why = (await card.locator("p[id$='-why']").allTextContents()).join(" | ");
+  const frames = await card.evaluate(
+    (el) =>
+      new Promise<string[]>((done) => {
+        const out: { k: string; n: number }[] = [];
+        const until = performance.now() + 2000;
+        const r = (e: Element | null) => (e ? e.getBoundingClientRect() : null);
+        const f = (n: number) => Math.round(n * 100) / 100;
+        let n = 0;
+        const stop = setTimeout(() => done([...out.map((o) => `${o.n} frame(s): ${o.k}`), `stopped by the timer after ${n} frame(s)`]), 3000);
+        const frame = () => {
+          n++;
+          try {
+            step();
+          } catch (e) {
+            clearTimeout(stop);
+            done([...out.map((o) => `${o.n} frame(s): ${o.k}`), `probe error: ${String(e)}`]);
+            return;
+          }
+          if (performance.now() < until) requestAnimationFrame(frame);
+          else {
+            clearTimeout(stop);
+            done(out.slice(0, 40).map((o) => `${o.n} frame(s): ${o.k}`));
+          }
+        };
+        const step = () => {
+          const c = r(el.querySelector(".approval__actions"));
+          const end = r(el.querySelector(".cmd__end"));
+          const ex = end ? end.left + Math.max(end.width, 1) / 2 : -1;
+          const ey = end ? end.top + end.height / 2 : -1;
+          const hit = end ? document.elementFromPoint(ex, ey) : null;
+          const head = r(document.querySelector(".shell__header"));
+          const nav = r(document.querySelector(".shell__nav"));
+          const vv = window.visualViewport;
+          const k = JSON.stringify({
+            controls: c ? [f(c.left + scrollX), f(c.top + scrollY), f(c.width), f(c.height)] : null,
+            scroll: [f(scrollX), f(scrollY)],
+            inner: [innerWidth, innerHeight, document.documentElement.clientWidth, document.documentElement.clientHeight],
+            vv: vv ? [f(vv.offsetLeft), f(vv.offsetTop), f(vv.width), f(vv.height)] : null,
+            head: head ? [f(head.top), f(head.height)] : null,
+            nav: nav ? [f(nav.top), f(nav.height)] : null,
+            banners: [...document.querySelectorAll(".banner__text")].map((b) => b.textContent),
+            live: document.querySelector(".live-indicator")?.textContent ?? null,
+            countdown: (() => {
+              const p = el.querySelector(".countdown");
+              const b = r(p);
+              return p && b ? [p.textContent, f(b.top + scrollY), f(b.height)] : null;
+            })(),
+            end: [f(ex), f(ey)],
+            hit: hit ? `${hit.tagName.toLowerCase()}.${[...hit.classList].join(".")}${el.querySelector(".cmd")?.contains(hit) ? " (in the box)" : ""}` : null,
+            visibility: document.visibilityState,
+          });
+          if (out.length > 0 && out[out.length - 1]!.k === k) out[out.length - 1]!.n++;
+          else out.push({ k, n: 1 });
+        };
+        requestAnimationFrame(frame);
+      }),
+  );
+  return [`gate: ${values}`, `why: ${why || "(none)"}`, ...frames].join("\n");
+}
+
+/** Approve on this card is enabled; if not, the failure says why (gateReport). */
+async function expectApprovable(card: Locator, message?: string) {
+  const approve = card.getByRole("button", { name: "Approve with passkey" });
+  try {
+    await expect(approve, message).toBeEnabled();
+  } catch (e) {
+    throw new Error(`${(e as Error).message}\n${await gateReport(card)}`);
+  }
+}
+
 /** The button under a point, and the card it belongs to. */
 const underPoint = (page: Page, x: number, y: number) =>
   page.evaluate(([px, py]) => {
@@ -541,7 +623,7 @@ for (const run of [
     const cardA = page.getByRole("article", { name: "Request from mach-A" });
     await cardA.locator(".cmd__end").scrollIntoViewIfNeeded();
     const approveA = cardA.getByRole("button", { name: "Approve with passkey" });
-    await expect(approveA).toBeEnabled();
+    await expectApprovable(cardA);
     const before = (await approveA.boundingBox())!;
     const x = before.x + before.width / 2;
     const y = before.y + before.height / 2;
@@ -574,7 +656,7 @@ test("R11: a card above A leaves; it stays in place, finished, and a tap at A's 
   const cardA = page.getByRole("article", { name: "Request from mach-A" });
   await cardA.locator(".cmd__end").scrollIntoViewIfNeeded();
   const approveA = cardA.getByRole("button", { name: "Approve with passkey" });
-  await expect(approveA).toBeEnabled();
+  await expectApprovable(cardA);
   const box = (await approveA.boundingBox())!;
   const x = box.x + box.width / 2;
   const y = box.y + box.height / 2;
@@ -594,7 +676,7 @@ test("R11: a card above A leaves; it stays in place, finished, and a tap at A's 
   expect((await stored(c.request_id)).state).toBe("pending");
   expect(["pending", "approved"]).toContain((await stored(a.request_id)).state);
   expect((await signedChallenges(page)).every((ch) => ch === a.challenge)).toBe(true);
-  if ((await stored(a.request_id)).state === "pending") await expect(approveA).toBeEnabled();
+  if ((await stored(a.request_id)).state === "pending") await expectApprovable(cardA);
   // The order is the order of arrival; the finished card is still first until it is cleared.
   const order = await page.locator("article h3").allTextContents();
   expect(order.slice(0, 3)).toEqual(["Request from mach-X", "Request from mach-A", "Request from mach-C"]);
@@ -661,7 +743,7 @@ test("at 320, 360 and 390 px with the root font at 100, 150 and 200 %, in light 
           return { head: head.height, free: nav.top - head.bottom };
         });
         console.log(`band ${label}: header ${Math.round(band.head)} px, free ${Math.round(band.free)} px of 700`);
-        await expect(approve, `${label}: Approve once the end was seen`).toBeEnabled();
+        await expectApprovable(card, `${label}: Approve once the end was seen`);
         if (width === 320 && pct === 200 && kind === "with spaces") await shot(page, "pending-end-font200");
       }
     }

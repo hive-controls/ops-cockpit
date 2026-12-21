@@ -257,7 +257,12 @@ function RequestCard({ a, live, nodes, onSent }: { a: Approval; live: boolean; n
               <Glyph name="warn" /> {note}
             </p>
           ) : null}
-          <div className="approval__actions" ref={controlsRef}>
+          {/* data-gate: the gate's values, for a test that waits on them to say why when it fails. */}
+          <div
+            className="approval__actions"
+            ref={controlsRef}
+            data-gate={`endSeen=${gate.endSeen} fits=${gate.fits} settled=${gate.settled} formSettled=${gate.formSettled}`}
+          >
             {admin || !hints ? null : (
               <button
                 type="button"
