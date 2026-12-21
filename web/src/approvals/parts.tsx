@@ -1,5 +1,5 @@
 // Small parts of the approval screens: the command box, the page's own countdown, and the machine's last-seen time.
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import { Time } from "../components/Time";
 import type { Node } from "../generated/cockpitapi";
 import { serverNow } from "../lib/time";
@@ -56,27 +56,15 @@ export function useSeenOnce(ref: RefObject<Element | null>): boolean {
   return seen;
 }
 
-/** Milliseconds left until `end` (server time), ticking every second; onEnd runs once when it reaches zero. */
-export function useCountdown(end: number | null, onEnd?: () => void): number | null {
+/** Milliseconds left until `end` (server time), ticking every second. The re-read at the end is the shell's (useRereadAtLifeEnd). */
+export function useCountdown(end: number | null): number | null {
   const [now, setNow] = useState(serverNow);
-  const cb = useRef(onEnd);
-  const fired = useRef<number | null>(null);
-  useEffect(() => {
-    cb.current = onEnd;
-  });
   useEffect(() => {
     if (end === null) return;
     const t = setInterval(() => setNow(serverNow()), 1000);
     return () => clearInterval(t);
   }, [end]);
-  const left = end === null ? null : end - now;
-  useEffect(() => {
-    if (left !== null && left <= 0 && fired.current !== end) {
-      fired.current = end;
-      cb.current?.();
-    }
-  }, [left, end]);
-  return left;
+  return end === null ? null : end - now;
 }
 
 /** "Expires in 4:59", counted in the page; the screen reader hears it only when asked (the timer is not a live region). */

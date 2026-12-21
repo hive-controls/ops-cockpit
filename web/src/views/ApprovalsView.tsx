@@ -5,7 +5,7 @@
 import { useId, useRef, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ApiError, NetworkError } from "../api/http";
-import { postApprove, postDeny, REREAD_AFTER_END_MS, rereadApproval, useApproval, useDecidedApprovals, usePendingApprovals } from "../api/approvals";
+import { postApprove, postDeny, rereadApproval, useApproval, useDecidedApprovals, usePendingApprovals } from "../api/approvals";
 import { useNodes } from "../api/nodes";
 import { Chip } from "../components/Chip";
 import { DataState } from "../components/DataState";
@@ -117,8 +117,8 @@ function PendingCard({ a, nodes, onSent }: { a: ApprovalWithHints; nodes: Node[]
   const endRef = useRef<HTMLSpanElement>(null);
   const seenEnd = useSeenOnce(endRef);
   const end = lifeEnd(a);
-  // No wake arrives for an expiry by time: when the count ends, the page reads the request again.
-  const left = useCountdown(end, () => setTimeout(() => void rereadApproval(qc, a.request_id), REREAD_AFTER_END_MS));
+  // No wake arrives for an expiry by time: the shell reads every approvals list again a second after the earliest end.
+  const left = useCountdown(end);
   const expired = left !== null && left <= 0;
   const [busy, setBusy] = useState<"approve" | "deny" | null>(null);
   const [line, setLine] = useState<string | null>(null);

@@ -76,13 +76,10 @@ export function useApproval(id: string, enabled: boolean) {
   });
 }
 
-/** Re-reads a request and the lists (after a decision, a 409, or the end of the page's own count). */
+/** Re-reads a request and the lists (after a decision or a 409). */
 export function rereadApproval(qc: QueryClient, id: string): Promise<unknown> {
   return Promise.all(approvalsWakeKeys(id).map((k) => qc.invalidateQueries({ queryKey: k, exact: true })));
 }
-
-/** How long after the page's own count ends it reads again: the server's clock must have passed the end too. */
-export const REREAD_AFTER_END_MS = 1000;
 
 /** POST approve: the raw assertion exactly as the browser gave it, base64url. Sent once; a 409 is never retried. */
 export function postApprove(id: string, assertion: ApprovalAssertion): Promise<Approval> {

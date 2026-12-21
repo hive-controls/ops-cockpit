@@ -127,6 +127,16 @@ describe("a pending request", () => {
     expect(screen.getByText(/did not send which passkeys the machine holds/)).toBeInTheDocument();
   });
 
+  it("a command with a character outside printable ASCII cannot be approved, and says so", async () => {
+    server([exampleApproval({ command_text: "git push origin main\u202e" })]);
+    renderApp("/approvals");
+    await screen.findByRole("article", { name: "Request from M1" });
+    act(() => io.showAll());
+    expect(approveButton()).toBeDisabled();
+    expect(screen.getByText(/outside printable ASCII/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Refuse" })).toBeEnabled();
+  });
+
   it("renders hostile text in every field as text", async () => {
     const evil = "<img src=x onerror=alert(1)>";
     server([
@@ -249,6 +259,23 @@ describe("refuse", () => {
     await userEvent.click(screen.getByRole("button", { name: "Refuse this request" }));
     await screen.findByText("Refused.");
     expect(net.calls.find((c) => c.method === "POST")!.body).toBe("{}");
+  });
+  it("after a 409 says another answer was first, even when that answer was a refusal too, and never sends again", async () => {
+    const a = exampleApproval();
+    const net = server([a], {
+      "POST /v1/approvals/0123456789abcdef0123456789abcdef/deny": () => {
+        a.state = "denied";
+        a.reason = "someone else";
+        return { status: 409, json: { error: "already decided" } };
+      },
+    });
+    renderApp("/approvals");
+    await screen.findByRole("article", { name: "Request from M1" });
+    await userEvent.click(screen.getByRole("button", { name: "Refuse" }));
+    await userEvent.click(screen.getByRole("button", { name: "Refuse this request" }));
+    expect(await screen.findByText("Already answered: refused by a person.")).toBeInTheDocument();
+    expect(screen.queryByText("Refused.")).toBeNull();
+    expect(net.count("POST", "/v1/approvals/0123456789abcdef0123456789abcdef/deny")).toBe(1);
   });
 });
 
