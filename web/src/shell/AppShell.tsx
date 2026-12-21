@@ -3,7 +3,8 @@ import { Link, useLocation } from "wouter";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { signOut } from "../api/session";
 import { isFullMeta, metaKey } from "../api/meta";
-import { CapabilityMemory, type Meta } from "../generated/cockpitapi";
+import { CapabilityApprovals, CapabilityMemory, type Meta } from "../generated/cockpitapi";
+import { usePendingApprovals, useRereadAtLifeEnd } from "../api/approvals";
 import { Glyph } from "../components/Icon";
 import { IconSprite } from "../components/Icon";
 import { StatusBanner } from "../components/StatusBanner";
@@ -35,6 +36,12 @@ export function AppShell({ meta, loadedVersion, children }: { meta: Meta; loaded
   // Roomy or tight, and the numbers every sticky offset derives from (--shell-head, --shell-nav): useShellFit.
   useShellFit(shellRef, headerRef, navRef);
   const memoryOffered = (meta.capabilities ?? []).includes(CapabilityMemory);
+  // The Approvals dot (never a count): the pending list, refetched on an `approvals` wake, on stream resume, and when the
+  // earliest pending request runs out of time (no wake arrives for that). Not read at all without the capability.
+  const approvalsOffered = (meta.capabilities ?? []).includes(CapabilityApprovals);
+  const pendingApprovals = usePendingApprovals(approvalsOffered);
+  useRereadAtLifeEnd(approvalsOffered ? pendingApprovals.data : undefined);
+  const approvalsWaiting = approvalsOffered && (pendingApprovals.data?.length ?? 0) > 0;
 
   // <title> carries the mode (SH-4).
   useEffect(() => {
@@ -144,9 +151,10 @@ export function AppShell({ meta, loadedVersion, children }: { meta: Meta; loaded
             const current = location === n.path || location.startsWith(n.path + "/");
             return (
               <li key={n.id}>
-                <Link href={n.path} aria-current={current ? "page" : undefined} className="nav__link">
+                <Link href={n.path} aria-current={current ? "page" : undefined} className="nav__link" aria-label={n.id === "approvals" && approvalsWaiting ? "Approvals, requests waiting" : undefined}>
                   <Glyph name={n.glyph} />
                   <span className="nav__label">{n.label}</span>
+                  {n.id === "approvals" && approvalsWaiting ? <span className="nav__dot" aria-hidden="true" /> : null}
                 </Link>
               </li>
             );

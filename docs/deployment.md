@@ -73,7 +73,9 @@ Without TLS or `--behind-tls-proxy`, a non-loopback listen address refuses to st
 `--approvals` (or `OPS_COCKPIT_APPROVALS=true`) turns on the server side of the phone approval queue of contract 1.9. It is off by default. On, the server refuses to start unless `--public-origin` is set explicitly, because a passkey is bound to that origin: use the `https://` address of shape B or C. Passkeys work only on an `https` origin or on `localhost`; the server does not check which one you gave it.
 
 - **Shape A has no use for it.** On a loopback-only server the phone cannot reach the server, and on the same machine the terminal is the better place to approve. Leave it off.
-- **No screen yet.** The web app has no approvals screen, so turning it on today only serves the routes. Nothing is approved until a web app that has one is deployed.
+- **A passkey needs a name.** The phone's browser makes and uses a passkey only on `https` with a DNS name and a certificate it trusts, or on `localhost`. An IP address cannot hold a passkey, not even over `https`. Shape B can use it with the mesh VPN's name and certificate; shape C with its public name and certificate.
+- **The screens.** With `--approvals` on, the web app shows Approvals in its navigation and serves the enrolment page that `opskit` links to. Off, neither exists.
+- **Nothing acts on an answer yet.** The `opskit` side that waits for an answer on the machine is not released. Until it is, an answer given on the phone changes nothing on any machine.
 - **Nothing is deleted.** Every request, with its whole command text, and every enrolment is kept. Read the [phone approval section of SECURITY.md](../SECURITY.md#phone-approval-off-by-default) before you turn it on: every holder of the read token can read the command texts.
 
 ## Running it as a service

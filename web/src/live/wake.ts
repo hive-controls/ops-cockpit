@@ -1,6 +1,7 @@
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import { hashKey } from "@tanstack/react-query";
-import { StreamEventBus, StreamEventFleetNodes, StreamEventRooms } from "../generated/cockpitapi";
+import { StreamEventApprovals, StreamEventBus, StreamEventFleetNodes, StreamEventRooms } from "../generated/cockpitapi";
+import { approvalsWakeKeys } from "../api/approvals";
 import { nodeKey, nodesKey } from "../api/nodes";
 import { roomsWakeKeys } from "../api/rooms";
 import type { Wake } from "./liveStream";
@@ -53,6 +54,10 @@ export function invalidateForWakes(qc: QueryClient, wakes: Wake[]): void {
         // transcript refetch; with no id every rooms query does.
         for (const k of roomsWakeKeys(w.id)) add(k);
         break;
+      case StreamEventApprovals:
+        // The data is a request id only: the lists and that request refetch through the normal route.
+        for (const k of approvalsWakeKeys(w.id)) add(k);
+        break;
       case "": // an untyped event: refetch everything active
         everything = true;
         break;
@@ -65,7 +70,7 @@ export function invalidateForWakes(qc: QueryClient, wakes: Wake[]): void {
     return;
   }
   for (const k of keys.values()) {
-    if (k[0] === "bus" || (k[0] === "rooms" && k.length === 1)) void qc.invalidateQueries({ queryKey: k }, { cancelRefetch: false });
+    if (k[0] === "bus" || ((k[0] === "rooms" || k[0] === "approvals") && k.length === 1)) void qc.invalidateQueries({ queryKey: k }, { cancelRefetch: false });
     else refetchOnce(qc, k);
   }
 }

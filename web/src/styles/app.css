@@ -387,7 +387,9 @@
   .popover--left { left: 0; right: auto; }
   .btn--small { min-height: var(--target-min); font-size: 0.8125rem; padding-inline: var(--space-2); }
   .btn--danger { border-color: var(--state-danger); color: var(--state-danger); }
-  .btn--primary:disabled { background: var(--surface-subtle); border-color: var(--border-control); color: var(--text-secondary); font-weight: 400; }
+  /* Disabled changes colours only, never the font or the box: a button that grew when it armed would wrap its row, and
+     the approvals gate (approvals/gate.ts) would take that for a move and disarm it again, once a second for ever. */
+  .btn--primary:disabled { background: var(--surface-subtle); border-color: var(--border-control); color: var(--text-secondary); }
   .btn--glyph { padding-inline: var(--space-2); min-width: var(--target-min); }
   .btn--danger:hover:not(:disabled) { background: var(--surface-subtle); }
   .briefing { border: 1px solid var(--border-control); border-radius: var(--radius-control); background: var(--surface-elevated); padding: 0 var(--space-3); min-width: 0; }
@@ -520,6 +522,44 @@
   .dialog-actions { margin-top: var(--space-2); }
   input[type="number"] { min-height: 2.5rem; padding: var(--space-1) var(--space-3); background: var(--surface-base); border: 1px solid var(--border-control); border-radius: var(--radius-control); width: 100%; max-width: 8rem; }
 
+  /* Approvals (phone first): one card per request, the whole command wrapped, never scrolled sideways */
+  .nav__link { position: relative; }
+  .nav__dot { position: absolute; top: 0.375rem; right: 0.5rem; width: 0.625rem; height: 0.625rem; border-radius: 50%; background: var(--state-danger); border: 1px solid var(--surface-elevated); }
+  .approvals { max-width: 48rem; }
+  .approvals__intro { max-width: var(--measure-text); margin-bottom: var(--space-3); }
+  .approvals h2 { margin: var(--space-4) 0 var(--space-2); font-size: 1.0625rem; }
+  .approvals__list { display: flex; flex-direction: column; gap: var(--space-3); }
+  .approval { gap: var(--space-3); }
+  .approval__machine { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+  .approval__machine-id { font-weight: 700; font-size: 1.0625rem; overflow-wrap: anywhere; }
+  .approval__label { font-weight: 600; font-size: 0.875rem; color: var(--text-secondary); margin-bottom: var(--space-1); }
+  .approvals__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); margin: var(--space-4) 0 var(--space-2); }
+  .approvals__head h2 { margin: 0; }
+  .approval--finished { border-style: dashed; }
+  .approval__rules { list-style: disc; margin-left: var(--space-4); }
+  /* Every field of untrusted text wraps anywhere, so none can make the page wider than the screen. */
+  .approval__rules li, .approval__statuses li, .approval__sent, .approval p { min-width: 0; overflow-wrap: anywhere; }
+  .cmd { max-width: 100%; overflow-x: hidden; padding: var(--space-2) var(--space-3); border: 1px solid var(--border-control); border-radius: var(--radius-control); background: var(--surface-subtle); }
+  .cmd__text { display: block; font-family: var(--font-mono); font-size: 0.9375rem; line-height: 1.5; white-space: break-spaces; overflow-wrap: anywhere; word-break: break-all; }
+  /* A faint dot for each space, drawn as a background: the space stays a space for a screen reader and a copy. */
+  .cmd__sp { background-image: radial-gradient(circle, var(--text-tertiary) 0.09em, transparent 0.1em); background-position: center; background-repeat: no-repeat; background-size: 100% 1em; }
+  .cmd__end { display: inline-block; width: 1px; height: 1em; vertical-align: text-bottom; }
+  .approval__code { font-family: var(--font-mono); font-size: 2rem; font-weight: 700; letter-spacing: 0.08em; overflow-wrap: anywhere; }
+  .countdown { font-weight: 600; }
+  .countdown__time { font-variant-numeric: tabular-nums; }
+  .countdown--ended { color: var(--state-danger); }
+  .approval__note { display: flex; gap: var(--space-2); align-items: flex-start; }
+  .approval__actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+  .approval__actions .btn { min-height: var(--target-touch); }
+  .approval__refuse { display: flex; flex-direction: column; gap: var(--space-2); }
+  .approval__refuse textarea { width: 100%; padding: var(--space-2); font: inherit; background: var(--surface-base); border: 1px solid var(--border-control); border-radius: var(--radius-control); }
+  .approval__sent { font-weight: 600; }
+  .approval__statuses { list-style: disc; margin-left: var(--space-4); }
+  .approval__reason { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .enrol { max-width: 40rem; display: flex; flex-direction: column; gap: var(--space-3); }
+  .enrol__steps { list-style: decimal; margin-left: var(--space-6); display: flex; flex-direction: column; gap: var(--space-3); }
+  .enrol__fingerprint code { font-family: var(--font-mono); font-size: 1.0625rem; overflow-wrap: anywhere; word-spacing: 0.25em; }
+
 }
 
 @layer utilities {
@@ -533,5 +573,7 @@
     .glyph-cut { stroke: Canvas; }
     :focus-visible { outline: 3px solid Highlight; }
     .nav__link[aria-current="page"], .segment a[aria-current="page"] { text-decoration: underline; }
+    .nav__dot { background: CanvasText; border-color: Canvas; forced-color-adjust: none; }
+    .cmd__sp { forced-color-adjust: none; background-image: radial-gradient(circle, CanvasText 0.09em, transparent 0.1em); }
   }
 }

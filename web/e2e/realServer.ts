@@ -19,6 +19,8 @@ export interface Real {
   machine: APIRequestContext; // a machine token: how seats post and register
   token: string; // that machine token, for a kit process that calls as the machine
   readToken: string; // the server's read token, for a kit process that reads
+  exe: string; // the binary, for its admin commands (ops-cockpit token issue)
+  loginSecret: string; // this server's own sign-in secret, for a test that signs in through the page
   cookies: Awaited<ReturnType<APIRequestContext["storageState"]>>["cookies"];
   stop: () => Promise<void>;
 }
@@ -43,15 +45,17 @@ function build(dir: string) {
  * A server of its own over a new database in a temp directory, with a signed-in person and a machine token, at `base`
  * (harness.ts origin); an https base is served by the WebKit project's front (tlsFront.mjs).
  */
-export async function startReal(base: string): Promise<Real> {
-  const { listen, flags } = listenFor(base);
+export async function startReal(base: string, opts: { flags?: string[]; env?: Record<string, string>; listen?: string } = {}): Promise<Real> {
+  const lf = listenFor(base);
+  const listen = opts.listen ?? lf.listen;
+  const flags = [...lf.flags, ...(opts.flags ?? [])];
   const dir = mkdtempSync(join(tmpdir(), "cockpit-e2e-rooms-"));
   const exe = build(dir);
   const login = randomBytes(32).toString("hex"); // this server's own sign-in secret
   const readToken = randomBytes(32).toString("hex"); // and its own read token
   const token = execFileSync(exe, ["token", "issue", "--machine-id", SCENARIO_MACHINE, "--data-dir", dir], { encoding: "utf8", env: cleanEnv(), stdio: ["ignore", "pipe", "pipe"] }).trim();
   const front = startTlsFront(base);
-  const server: ChildProcess = spawn(exe, ["serve", "--listen", listen, "--data-dir", dir, ...flags], { stdio: "ignore", env: { ...cleanEnv(), OPS_COCKPIT_LOGIN_SECRET: login, OPS_COCKPIT_READ_TOKEN: readToken } });
+  const server: ChildProcess = spawn(exe, ["serve", "--listen", listen, "--data-dir", dir, ...flags], { stdio: "ignore", env: { ...cleanEnv(), OPS_COCKPIT_LOGIN_SECRET: login, OPS_COCKPIT_READ_TOKEN: readToken, ...opts.env } });
   const ignoreHTTPSErrors = !!front; // the front's certificate is trusted by no one
   const health = await playwrightRequest.newContext({ ignoreHTTPSErrors });
   await expect(async () => expect((await health.get(`${base}/healthz`)).status()).toBe(200)).toPass({ timeout: 30_000 });
@@ -66,6 +70,8 @@ export async function startReal(base: string): Promise<Real> {
     machine,
     token,
     readToken,
+    exe,
+    loginSecret: login,
     cookies,
     stop: async () => {
       await machine.dispose();
