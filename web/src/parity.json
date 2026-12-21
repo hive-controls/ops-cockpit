@@ -33,6 +33,12 @@
     { "action_id": "rooms.owner.revoke_invite", "method": "POST", "route": "/v1/rooms/owner/revoke_invite", "cli_verb": "opskit room owner revoke-invite", "step": 4, "status": "existing" },
     { "action_id": "rooms.owner.set_lead", "method": "POST", "route": "/v1/rooms/owner/set_lead", "cli_verb": "opskit room owner set-lead", "step": 4, "status": "existing" },
     { "action_id": "rooms.owner.discuss", "method": "POST", "route": "/v1/rooms/owner/discuss", "cli_verb": "opskit room owner discuss", "step": 4, "status": "existing" },
-    { "action_id": "rooms.owner.set_alias", "method": "POST", "route": "/v1/rooms/owner/set_alias", "cli_verb": "opskit room owner set-alias", "step": 4, "status": "existing" }
+    { "action_id": "rooms.owner.set_alias", "method": "POST", "route": "/v1/rooms/owner/set_alias", "cli_verb": "opskit room owner set-alias", "step": 4, "status": "existing" },
+    { "action_id": "approvals.list", "method": "GET", "route": "/v1/approvals", "cli_verb": "opskit approvals list", "step": 7, "status": "existing" },
+    { "action_id": "approvals.get", "method": "GET", "route": "/v1/approvals/{id}", "cli_verb": "opskit approvals show <id>", "step": 7, "status": "existing" },
+    { "action_id": "approvals.approve", "method": "POST", "route": "/v1/approvals/{id}/approve", "cli_verb": "opskit override (at the machine's own terminal)", "step": 7, "status": "existing" },
+    { "action_id": "approvals.deny", "method": "POST", "route": "/v1/approvals/{id}/deny", "cli_verb": "opskit approvals deny <id>", "step": 7, "status": "existing" },
+    { "action_id": "approvals.enrolment.get", "method": "GET", "route": "/v1/approval-enrolments/{id}", "cli_verb": "opskit approvals enroll", "step": 7, "status": "existing" },
+    { "action_id": "approvals.enrolment.complete", "method": "POST", "route": "/v1/approval-enrolments/{id}/complete", "cli_verb": "opskit approvals enroll", "step": 7, "status": "existing" }
   ]
 }

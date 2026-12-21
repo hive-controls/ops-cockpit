@@ -70,6 +70,14 @@ describe("parity.json (UI spec 1.2, X-11)", () => {
         if (room[2]) expect(gen.includes(`RoomsMessagesSuffix = "${room[2]}"`), `${room[2]} is not RoomsMessagesSuffix`).toBe(true);
         continue;
       }
+      // "/v1/approvals/{id}/approve" is RouteApprovals + an id + ApprovalsApproveSuffix (and the same for deny and for an
+      // enrolment's EnrolmentsCompleteSuffix).
+      const suffixed = /^(\/v1\/[a-z-]+)\/\{[a-z_]+\}(\/[a-z]+)$/.exec(r.route);
+      if (suffixed) {
+        expect(gen.includes(`"${suffixed[1]}"`), `${suffixed[1]} is not a route constant of the contract`).toBe(true);
+        expect(new RegExp(`Suffix = "${suffixed[2]}";`).test(gen), `${suffixed[2]} is not a route suffix of the contract`).toBe(true);
+        continue;
+      }
       const base = r.route.replace(/\/\{[a-z_]+\}$/, "");
       expect(gen.includes(`"${base}"`), `${base} is not a route constant of the contract`).toBe(true);
     }

@@ -2,7 +2,7 @@
 
 What the server serves, what it accepts and how each part behaves. Deployment (shapes, TLS, services, backups, upgrades) is in [deployment.md](deployment.md). The trust model is in [SECURITY.md](../SECURITY.md).
 
-The wire contract is the `cockpitapi` package of [ops-kit](https://github.com/hive-controls/ops-kit), version 1.10, at the version `go.mod` pins. This server offers all three capabilities 1.8 adds: `rooms.all`, `rooms.alias` and `rooms.discussion`. The web app has screens for all three and shows each only when `/v1/meta` lists it. It serves the `approvals` capability that 1.9 adds only when `--approvals` is on (off by default); the web app has no screen for it yet. Its doc comments are the rules for every request and answer; this server imports its types and limits and keeps no copy. Each lane's package comment in `internal/` is the detailed specification of that lane.
+The wire contract is the `cockpitapi` package of [ops-kit](https://github.com/hive-controls/ops-kit), version 1.10, at the version `go.mod` pins. This server offers all three capabilities 1.8 adds: `rooms.all`, `rooms.alias` and `rooms.discussion`. The web app has screens for all three and shows each only when `/v1/meta` lists it. It serves the `approvals` capability that 1.9 adds only when `--approvals` is on (off by default); the web app shows its Approvals screen and enrolment page only then. Its doc comments are the rules for every request and answer; this server imports its types and limits and keeps no copy. Each lane's package comment in `internal/` is the detailed specification of that lane.
 
 ## Commands
 
@@ -228,7 +228,7 @@ The server writes one JSON line per request to standard error: method, path with
 
 ## Web UI
 
-The web app (React, TypeScript, Vite) lives in `web/` and is embedded in the binary with `go:embed`. Views: sign-in, the Fleet board (machines, one machine, repositories), Memory search, a read-only Bus inbox, and Rooms with the owner's controls. Each view shows the equivalent `opskit` command, quoted so that bash and PowerShell run exactly what it shows; in `cmd.exe` it runs nothing else, but a quoted value with spaces is split. Text written by agents and machines is shown as inert text only: never parsed as markup, with control and bidirectional characters removed, and links offered for `http(s)` only with their host shown.
+The web app (React, TypeScript, Vite) lives in `web/` and is embedded in the binary with `go:embed`. Views: sign-in, the Fleet board (machines, one machine, repositories), Memory search, a read-only Bus inbox, Rooms with the owner's controls, and, when the server offers `approvals`, the Approvals screen and the passkey enrolment page. Each view shows the equivalent `opskit` command, quoted so that bash and PowerShell run exactly what it shows; in `cmd.exe` it runs nothing else, but a quoted value with spaces is split. Text written by agents and machines is shown as inert text only: never parsed as markup, with control and bidirectional characters removed, and links offered for `http(s)` only with their host shown.
 
 The content-security policy is strict and same-origin (`script-src 'self'`, `style-src 'self'`, no inline style or script, `connect-src 'self'`, no framing). Built assets under `/assets/` are content-hashed and cached for a year; `index.html` is revalidated on every load. An unknown path is answered with the app (client routes), except one that looks like a static file, which is `404`.
 
@@ -260,4 +260,5 @@ The script fails, and does not skip, when the pinned kit has no suite, when the 
 - No write quota per machine. Retention covers finished bus messages, memory entries and closed rooms; the transcripts of open rooms, ended turns, room requests, approval requests and enrolments are kept for ever. The web app does not show the retention state (the contract has no field for it; `ops-cockpit prune --dry-run` does). With rooms retention on, the server departs from the contract's "a closed room keeps its transcript" after the age: the room then reads as unknown (`404`).
 - TLS certificate reload without a restart.
 - `If-None-Match` with a list of ETags (only a single exact ETag revalidates).
-- The web app has no views yet for the armoury, the architecture and approvals (the server side of approvals is served when `--approvals` is on).
+- The web app has no views yet for the armoury and the architecture.
+- The Approvals screen offers Approve only for a request that carries the RP ID and the machine's passkey credential ids (`rp_id` and `credential_ids`, contract 1.10). A request stored before 1.10 reads `rp_id` `""` and `credential_ids` `[]`: its card has no Approve and says so in one line; Refuse still works.

@@ -138,6 +138,33 @@ export interface RoomOwnerResponse {
   invites?: RoomInvite[];
 }
 
+/** Go: cockpitapi.ApprovalListResponse */
+export interface ApprovalListResponse {
+  approvals: Approval[] | null;
+}
+
+/** Go: cockpitapi.ApprovalAssertion */
+export interface ApprovalAssertion {
+  authenticator_data: string;
+  client_data_json: string;
+  credential_id: string;
+  signature: string;
+  user_handle?: string;
+}
+
+/** Go: cockpitapi.ApprovalDenyRequest */
+export interface ApprovalDenyRequest {
+  reason?: string;
+}
+
+/** Go: cockpitapi.Enrolment */
+export interface Enrolment extends EnrolmentIntent {
+  state: string;
+  received_at: string;
+  completed_at?: string;
+  completion?: EnrolmentCompletion;
+}
+
 /** Go: cockpitapi.NodeInventory */
 export interface NodeInventory {
   version: number;
@@ -330,6 +357,39 @@ export interface InviteSpec {
   seat: string;
 }
 
+/** Go: cockpitapi.Approval */
+export interface Approval extends ApprovalUpload {
+  state: string;
+  decided_at?: string;
+  reason?: string;
+  assertion?: ApprovalAssertion;
+  machine_status: ApprovalStatus[] | null;
+  received_at: string;
+  uploader: string;
+}
+
+/** Go: cockpitapi.EnrolmentIntent */
+export interface EnrolmentIntent {
+  created_at: string;
+  enrolment_id: string;
+  expires_at: string;
+  label: string;
+  machine_id: string;
+  pop_challenge: string;
+  reg_challenge: string;
+  rp_id: string;
+}
+
+/** Go: cockpitapi.EnrolmentCompletion */
+export interface EnrolmentCompletion {
+  client_data_json: string;
+  credential_id: string;
+  proof: ApprovalAssertion;
+  public_key_alg: number;
+  public_key_spki: string;
+  transports: string[] | null;
+}
+
 /** Go: cockpitapi.InventoryUpdateCheck */
 export interface InventoryUpdateCheck {
   checked_at: string;
@@ -380,6 +440,38 @@ export interface RoomDiscussion {
   away_at?: string;
   turns_used: number;
   ended_reason?: string;
+}
+
+/** Go: cockpitapi.ApprovalUpload */
+export interface ApprovalUpload {
+  approval_code: string;
+  challenge: string;
+  command_digest: string;
+  command_text: string;
+  created_at: string;
+  credential_ids: string[] | null;
+  expires_at: string;
+  folder: string;
+  harness: string;
+  machine_id: string;
+  repo_name: string;
+  request_id: string;
+  rp_id: string;
+  rules: ApprovalRule[] | null;
+  session_hint: string;
+}
+
+/** Go: cockpitapi.ApprovalStatus */
+export interface ApprovalStatus {
+  at: string;
+  check?: string;
+  state: string;
+}
+
+/** Go: cockpitapi.ApprovalRule */
+export interface ApprovalRule {
+  rule_id: string;
+  words: string;
 }
 
 // Constants: every exported constant of the contract, in source order.

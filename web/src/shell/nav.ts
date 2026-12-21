@@ -1,4 +1,4 @@
-import { CapabilityBus, CapabilityFleetNodes, CapabilityMemory, CapabilityRooms } from "../generated/cockpitapi";
+import { CapabilityApprovals, CapabilityBus, CapabilityFleetNodes, CapabilityMemory, CapabilityRooms } from "../generated/cockpitapi";
 import type { GlyphName } from "../components/Icon";
 
 export interface NavItem {
@@ -14,13 +14,14 @@ export interface NavItem {
 /**
  * Capability -> navigation (UI spec 1.1). The nav shows only what the server
  * advertises; a capability this table does not know is ignored.
- * Architecture and Approvals are not built yet.
+ * Architecture is not built yet.
  */
 export const NAV_ITEMS: NavItem[] = [
   { id: "fleet", label: "Fleet", path: "/fleet", capability: CapabilityFleetNodes, glyph: "live", built: true },
   { id: "memory", label: "Memory", path: "/memory", capability: CapabilityMemory, glyph: "search", built: true },
   { id: "bus", label: "Bus", path: "/bus", capability: CapabilityBus, glyph: "derived", built: true },
   { id: "rooms", label: "Rooms", path: "/rooms", capability: CapabilityRooms, glyph: "rooms", built: true },
+  { id: "approvals", label: "Approvals", path: "/approvals", capability: CapabilityApprovals, glyph: "lock", built: true },
 ];
 
 export function offeredNav(capabilities: readonly string[] | undefined): NavItem[] {

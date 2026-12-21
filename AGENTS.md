@@ -63,7 +63,7 @@ The content-security policy is strict and same-origin: `script-src 'self'`, `sty
 ## Known gaps (decided, not in the current scope)
 
 - No write quota per machine. Retention does not cover open rooms' transcripts, ended turns, room requests, approval requests or enrolments (those are never deleted), and the web app cannot show its state (the contract has no field for it).
-- UI: Armoury, architecture, approvals (the server side of contract 1.10 is served; no screen yet); the `parity.json` check does not verify CLI verbs against `opskit help` (the kit is not available to this repository's CI).
+- UI: Armoury, architecture (the Approvals screen and enrolment page exist; nothing acts on an answer until `opskit`'s machine side is released); the `parity.json` check does not verify CLI verbs against `opskit help` (the kit is not available to this repository's CI).
 - TLS certificate reload without restart.
 - `If-None-Match` with a list of ETags (only a single exact ETag revalidates).
 - Per-feature config files (only the sessions lane adds settings, in `internal/config`).

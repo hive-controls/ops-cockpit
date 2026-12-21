@@ -4,7 +4,7 @@
 // stream is Live, and owns the one fallback timer. It has no React or network
 // dependency of its own: everything outside is injected, so it is tested with
 // a fake EventSource and fake timers.
-import { RouteFleetEventsStream, StreamEventBus, StreamEventFleetNodes, StreamEventHeartbeat, StreamEventKeepalive, StreamEventPing, StreamEventRooms, StreamPingInterval } from "../generated/cockpitapi";
+import { RouteFleetEventsStream, StreamEventApprovals, StreamEventBus, StreamEventFleetNodes, StreamEventHeartbeat, StreamEventKeepalive, StreamEventPing, StreamEventRooms, StreamPingInterval } from "../generated/cockpitapi";
 
 export type LiveState = "connecting" | "live" | "paused" | "offline";
 export type LiveCause =
@@ -80,7 +80,7 @@ export const JITTER_MIN = 0.5;
 
 const KEEPALIVES: ReadonlySet<string> = new Set([StreamEventPing, StreamEventHeartbeat, StreamEventKeepalive]);
 /** Named events the SPA consumes (step 3). Others are ignored; none carries content. */
-const WAKE_TYPES = [StreamEventFleetNodes, StreamEventBus, StreamEventRooms] as const;
+const WAKE_TYPES = [StreamEventFleetNodes, StreamEventBus, StreamEventRooms, StreamEventApprovals] as const;
 
 const realTimers: Timers = {
   setTimeout: (fn, ms) => setTimeout(fn, ms),
