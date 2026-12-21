@@ -47,7 +47,9 @@ conflict with a stored row of the same id) is rejected and counted; the other
 rows go on. An import never changes a row that is stored already, and a
 second run of the same file inserts nothing.
 
-Rows are written in batches of at most 500, one transaction each. The command
+Rows are written in batches of at most 500, one transaction each, each sized
+to hold the database's write lock for about a quarter of a second, with a
+short pause after each so a running server's writes go first. The command
 opens the database directly and may run while the server runs (same OS user,
 same data directory; it opens an existing database and never creates one). If
 it stops in the middle, every batch it wrote is whole: run it again to finish.
@@ -60,12 +62,24 @@ matches); 1 a row was rejected, the file was refused, a row differs or is
 missing (--verify), or the import failed; 2 usage.`
 
 // Batches. A batch is one write transaction of the command's own write gate,
-// with the same budget as a request's write (store.WriteTimeout): it holds
-// SQLite's write lock briefly, so a running server's writes wait for it and
-// still fit in their own budget.
+// with the same budget as a request's write (store.WriteTimeout). While it
+// runs it holds SQLite's write lock, and a running server's writes wait for
+// it on their own budget of the same length, so a batch must be short in
+// time, not only in rows: on a slow host 500 rows hold the lock for longer
+// than that budget. So the first batch is small, each next one is sized from
+// the time the last took to take about importBatchTarget (never more than
+// importBatchRows rows), and after each batch the command pauses for longer
+// than SQLite's busy wait backs off (100 ms), so a server write that waits
+// for the lock gets it before the next batch.
 const (
 	// importBatchRows is the most rows one batch writes.
 	importBatchRows = 500
+	// importFirstBatch is the rows of the first batch.
+	importFirstBatch = 50
+	// importBatchTarget is how long a batch should hold the write lock.
+	importBatchTarget = 250 * time.Millisecond
+	// importBatchPause is the pause after each batch.
+	importBatchPause = 150 * time.Millisecond
 	// importBatchBytes is the most row text (the file's bytes) one batch
 	// writes; a batch always holds at least one row.
 	importBatchBytes = 2 << 20
@@ -339,17 +353,29 @@ func importRows(ctx context.Context, db *store.DB, f *importFile, apply bool, st
 	}
 	done := map[int]bool{} // rows whose batch finished
 	var failure error
-	batches := 0
+	batches, rows := 0, importFirstBatch
 	for start := 0; start < len(todo) && failure == nil; {
+		if batches > 0 {
+			select {
+			case <-ctx.Done():
+				failure = ctx.Err()
+				continue
+			case <-time.After(importBatchPause):
+			}
+		}
 		end, size := start, 0
-		for end < len(todo) && end-start < importBatchRows && (end == start || size+f.sizes[todo[end]] <= importBatchBytes) {
+		for end < len(todo) && end-start < rows && (end == start || size+f.sizes[todo[end]] <= importBatchBytes) {
 			size += f.sizes[todo[end]]
 			end++
 		}
 		batch := todo[start:end]
-		beforeImportBatch(batches)
+		err := beforeImportBatch(batches)
 		batches++
-		got, err := importBatch(ctx, db, f, batch, apply)
+		began := time.Now()
+		var got []feature.ImportResult
+		if err == nil {
+			got, err = importBatch(ctx, db, f, batch, apply)
+		}
 		if err != nil {
 			failure = err
 			break
@@ -359,6 +385,7 @@ func importRows(ctx context.Context, db *store.DB, f *importFile, apply bool, st
 			done[i] = true
 		}
 		start = end
+		rows = nextBatchRows(len(batch), time.Since(began))
 	}
 	for i := range results {
 		if dup[i] {
@@ -406,9 +433,21 @@ func importRows(ctx context.Context, db *store.DB, f *importFile, apply bool, st
 	return 0
 }
 
+// nextBatchRows sizes the next batch from the last one, n rows that took
+// took: about importBatchTarget at the same pace, at most twice n, between
+// 1 and importBatchRows rows.
+func nextBatchRows(n int, took time.Duration) int {
+	next := 2 * n
+	if took > 0 {
+		next = min(next, int(int64(n)*int64(importBatchTarget)/int64(took)))
+	}
+	return max(1, min(importBatchRows, next))
+}
+
 // beforeImportBatch is called with each batch's number (from 0) before the
-// batch is sent; a test stops an import between batches with it.
-var beforeImportBatch = func(int) {}
+// batch is sent; an error it returns fails that batch as a database error
+// would. A test stops an import in the middle with it.
+var beforeImportBatch = func(int) error { return nil }
 
 // importBatch sends one batch to its lane, retrying a busy database a few
 // times (a running server may hold the write lock).

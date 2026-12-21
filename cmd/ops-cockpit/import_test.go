@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -517,25 +518,51 @@ func TestImportStopsBetweenWholeBatches(t *testing.T) {
 		in = append(in, memRow(i))
 	}
 	file := writeFile(t, exportBytes(t, kindMemory, in))
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	restore := beforeImportBatch
-	beforeImportBatch = func(n int) {
-		if n == 1 {
-			cancel() // the second batch never starts
+	beforeImportBatch = func(n int) error {
+		if n == 2 {
+			return errors.New("an injected failure of the third batch")
 		}
+		return nil
 	}
 	var out, errb bytes.Buffer
-	code := run(ctx, []string{"import", file, "--data-dir", dir, "--apply"}, noenv, &out, &errb)
+	code := run(context.Background(), []string{"import", file, "--data-dir", dir, "--apply"}, noenv, &out, &errb)
 	beforeImportBatch = restore
-	if code != 1 || !strings.Contains(out.String(), "Imported: 500 inserted") || !strings.Contains(errb.String(), "700 rows not done") {
+	var inserted, unchanged, rejected int
+	if _, err := fmt.Sscanf(out.String()[strings.Index(out.String(), "Imported: "):], "Imported: %d inserted, %d unchanged, %d rejected.", &inserted, &unchanged, &rejected); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	if code != 1 || inserted < importFirstBatch || inserted >= 1200 || !strings.Contains(errb.String(), fmt.Sprintf("%d rows not done", 1200-inserted)) || !strings.Contains(errb.String(), "injected failure") {
 		t.Fatalf("%d\n%s\n%s", code, out.String(), errb.String())
 	}
-	if n := count(t, dir, "memory_entries"); n != importBatchRows {
-		t.Fatalf("stored %d entries, want exactly one whole batch", n)
+	if n := count(t, dir, "memory_entries"); n != inserted {
+		t.Fatalf("stored %d entries, want the %d of the two whole batches", n, inserted)
 	}
-	if code, out, errOut := importCmd(t, file, "--data-dir", dir, "--apply"); code != 0 || !strings.Contains(out, "Imported: 700 inserted, 500 unchanged, 0 rejected.") {
+	want := fmt.Sprintf("Imported: %d inserted, %d unchanged, 0 rejected.", 1200-inserted, inserted)
+	if code, out, errOut := importCmd(t, file, "--data-dir", dir, "--apply"); code != 0 || !strings.Contains(out, want) {
 		t.Fatalf("second run: %d\n%s\n%s", code, out, errOut)
+	}
+}
+
+// TestBatchesAreSizedByTime: a batch is sized to take about the target at
+// the last batch's pace, grows at most twofold, and stays within 1 and the
+// most rows.
+func TestBatchesAreSizedByTime(t *testing.T) {
+	for _, c := range []struct {
+		n    int
+		took time.Duration
+		want int
+	}{
+		{50, importBatchTarget / 10, 100},  // fast: doubles
+		{400, importBatchTarget / 10, 500}, // never over the most
+		{500, 2 * importBatchTarget, 250},  // slow: halves
+		{500, importBatchTarget, 500},      // on target: stays
+		{1, 10 * importBatchTarget, 1},     // never under one
+		{50, 0, 100},                       // no time measured: doubles
+	} {
+		if got := nextBatchRows(c.n, c.took); got != c.want {
+			t.Errorf("nextBatchRows(%d, %v) = %d, want %d", c.n, c.took, got, c.want)
+		}
 	}
 }
 
@@ -789,6 +816,12 @@ func TestImportBesideARunningServer(t *testing.T) {
 			}
 		}(w)
 	}
+	// The time between batch starts: how long each batch held the write lock
+	// (and, after the first, the pause between batches).
+	var marks []time.Time
+	restore := beforeImportBatch
+	beforeImportBatch = func(int) error { marks = append(marks, time.Now()); return nil }
+	defer func() { beforeImportBatch = restore }()
 	began := time.Now()
 	for _, f := range []string{memFile, busFile} {
 		if code, out, errOut := importCmd(t, f, "--data-dir", dir, "--apply"); code != 0 || !strings.Contains(out, "Imported: 2000 inserted, 0 unchanged, 0 rejected.") {
@@ -800,7 +833,11 @@ func TestImportBesideARunningServer(t *testing.T) {
 	took := time.Since(began)
 	close(stop)
 	wg.Wait()
-	t.Logf("imported 4,000 rows in %v beside %d requests", took, sent.Load())
+	var longest time.Duration
+	for i := 1; i < len(marks); i++ {
+		longest = max(longest, marks[i].Sub(marks[i-1]))
+	}
+	t.Logf("imported 4,000 rows in %v, %d batches, the longest %v, beside %d requests", took, len(marks), longest, sent.Load())
 	if f := failed.Load(); f > 0 {
 		t.Fatalf("%d of %d requests to the running server failed during the import; the first: %v", f, sent.Load(), firstFailure.Load())
 	}
