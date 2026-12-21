@@ -428,8 +428,21 @@ test("an admin upload is marked as not from an enrolled machine and has no Appro
 test("a second decision: the server answers 409, the page reads the stored state and shows it, and sends nothing again", async ({ page, context }) => {
   await credentialsDouble(context);
   const body = await upload({ machineId: "M3" });
-  // No wake reaches the page, so its card is still pending when the person taps.
+  // The card must still be waiting on the page when the person taps, after the first answer is stored. No wake reaches the
+  // page (the stream is blocked), and every read of the pending list after the first answer gets the list as it was before
+  // it. Blocking the stream is not enough: the view reads the list again when it mounts, and a slow runner delivered that
+  // read after the first answer, so the card was rightly finished (CI on main, WebKit). Every read after the page's first
+  // is held until the first answer is stored, so the test always runs in that order.
   await page.route("**/v1/fleet-events/stream", (r) => r.abort());
+  let reads = 0;
+  const frozen: { before?: unknown } = {};
+  let answered!: () => void;
+  const firstAnswer = new Promise<void>((r) => (answered = r));
+  await page.route(/\/v1\/approvals\?state=pending/, async (r) => {
+    if (++reads > 1) await firstAnswer;
+    const res = await r.fetch();
+    await r.fulfill(frozen.before === undefined ? { response: res } : { response: res, json: frozen.before });
+  });
   const posts: string[] = [];
   page.on("request", (r) => {
     if (r.method() === "POST" && r.url().includes("/v1/approvals/")) posts.push(r.url());
@@ -437,7 +450,9 @@ test("a second decision: the server answers 409, the page reads the stored state
   await signedIn(page, "/approvals");
   const card = page.getByRole("article", { name: "Request from M3" });
   await expect(card).toBeVisible();
+  frozen.before = (await call(read, "GET", "/v1/approvals?state=pending&limit=100")).json;
   expect((await call(real.human, "POST", `/v1/approvals/${body.request_id}/deny`, { reason: "first answer" })).status).toBe(200);
+  answered();
   await card.locator(".cmd__end").scrollIntoViewIfNeeded();
   await expectApprovable(card);
   await card.getByRole("button", { name: "Approve with passkey" }).click();
