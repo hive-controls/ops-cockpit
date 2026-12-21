@@ -24,6 +24,8 @@ test.use(serverAt(PORT));
 test.describe.configure({ mode: "serial" });
 
 const SHOTS = process.env.COCKPIT_E2E_SHELL_SHOTS;
+// COCKPIT_E2E_SHELL_WIDE=1 runs the whole matrix in the wide font (a local stand-in for other fonts; slow, not on CI).
+const WIDE = process.env.COCKPIT_E2E_SHELL_WIDE === "1";
 const MIN_FREE = 0.45;
 
 let real: Real;
@@ -220,8 +222,8 @@ for (const height of [700, 560]) {
     for (const pg of pages()) {
       for (const width of [320, 360, 390]) {
         for (const pct of [100, 150, 200]) {
-          const label = `${pg.name}, ${width}×${height}, font ${pct} %`;
-          await load(page, pg.path, width, height, pct);
+          const label = `${pg.name}, ${width}×${height}, font ${pct} %${WIDE ? ", wide font" : ""}`;
+          await load(page, pg.path, width, height, pct, WIDE);
           await expect(pg.ready(page), `${label}: the page`).toBeVisible();
           if (width === 320 && pct === 200 && height === 700 && pg.name !== "repos") await shot(page, `${pg.name}-320px-200pct`);
           const side = await sideways(page);
@@ -276,10 +278,8 @@ test("in a wide font at 320 px and 200 %, where the header would end below the n
     console.log(`wide ${label}: least free ${Math.round(s.minFree)} of ${s.height} px at ${s.at}`);
     expect.soft(s.flips, `${label}: the fit changed while scrolling: ${s.fits.join(" → ")}`).toBe(0);
     expect.soft(s.minFree / s.height, `${label}: least free share, at ${s.at}`).toBeGreaterThanOrEqual(MIN_FREE);
-    // Sideways: the shell's pages; a room's own controls in this font are Rooms' (reported, not fixed here).
     const side = await sideways(page);
-    if (pg.name === "room") console.log(`wide ${label}: ${side.over} px wider than the screen: ${side.who}`);
-    else expect.soft(side.over, `${label}: wider than the screen by ${side.over} px: ${side.who}`).toBeLessThanOrEqual(0);
+    expect.soft(side.over, `${label}: wider than the screen by ${side.over} px: ${side.who}`).toBeLessThanOrEqual(0);
     const nav = await navFacts(page);
     expect.soft(nav.split, `${label}: nav labels split inside a word`).toEqual([]);
     expect.soft(nav.shownInTight, `${label}: labels shown in the tight nav`).toEqual([]);

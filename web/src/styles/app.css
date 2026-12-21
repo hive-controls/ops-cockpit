@@ -376,6 +376,8 @@
   /* The name gives way to the state and the Seats link (two lines at most), and the controls wrap as one flow, so the sticky bar stays two or three short rows. */
   .room__name { margin: 0; overflow-wrap: anywhere; flex: 1 1 8rem; min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .room__title > .chip, .room__seatslink { flex: none; }
+  /* With large text the Seats button wraps inside itself rather than make the page wider than the screen. */
+  .room__seatslink { flex-wrap: wrap; max-width: 100%; }
   .room__tools { display: contents; }
   /* A button and its own copy icon stay together. */
   .room__tool { display: inline-flex; align-items: center; gap: var(--space-1); }
@@ -438,8 +440,9 @@
   .dock { position: sticky; bottom: 0; z-index: 4; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2) 0 var(--space-2); background: var(--surface-base); border-top: 1px solid var(--border-control); }
   @media (max-width: 767px) { .dock { bottom: var(--bottom-nav); } }
   .dock__note { padding: var(--space-3); border: 1px dashed var(--border-control); border-radius: var(--radius-control); display: flex; gap: var(--space-2); align-items: center; }
-  .navigator { display: flex; align-items: center; gap: var(--space-2); }
-  .navigator__words { font-weight: 600; }
+  /* With large text the words go under the arrows rather than make the page wider than the screen. */
+  .navigator { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+  .navigator__words { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
   .composer { display: flex; flex-direction: column; gap: var(--space-1); }
   .composer__label { font-weight: 600; font-size: 0.875rem; }
   .composer__box { position: relative; }
