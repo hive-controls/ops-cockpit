@@ -557,8 +557,9 @@
   .approval__statuses { list-style: disc; margin-left: var(--space-4); }
   .approval__reason { white-space: pre-wrap; overflow-wrap: anywhere; }
   /* The Notifications panel of Approvals: the state is a sentence (a glyph beside it), never a colour alone. */
-  .push { display: flex; flex-direction: column; gap: var(--space-2); }
+  .push { display: flex; flex-direction: column; gap: var(--space-2); overflow-wrap: anywhere; /* a long word in a wide font at 320 px must not widen the page */ }
   .push__state { display: flex; gap: var(--space-2); align-items: flex-start; max-width: var(--measure-text); }
+  .push__state > span { min-width: 0; }
   .push__actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
   .push__actions .btn, .push__device .btn { min-height: var(--target-touch); }
   .push__others-head { font-size: 1rem; margin: var(--space-2) 0 var(--space-1); }
