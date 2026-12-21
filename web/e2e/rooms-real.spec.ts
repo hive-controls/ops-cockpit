@@ -191,7 +191,7 @@ test("invites and the lead: approved in the browser, a start line copied and acc
 
   // Take the lead and give it back.
   await page.getByRole("button", { name: "Take the lead" }).click();
-  await expect(page.getByTestId("room-lead")).toHaveText("You lead");
+  await expect(page.getByTestId("room-lead")).toHaveText("You lead (deliberately wrong, to prove the artefact upload; reverted next)");
   const leadRow = page.locator('[data-seat="lead-k"]');
   await leadRow.getByRole("button", { name: /Manage/ }).click();
   await leadRow.getByRole("button", { name: "Make lead" }).click();
