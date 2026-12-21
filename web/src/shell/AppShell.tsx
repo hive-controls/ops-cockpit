@@ -16,7 +16,7 @@ import { GlobalSearch } from "./GlobalSearch";
 import { SessionGate } from "./SessionGate";
 import { isEditable, normaliseKey, registerGlobalShortcuts, shortcuts } from "../shortcuts/registry";
 import { singleKeyShortcutsEnabled } from "../lib/prefs";
-import { useCssHeight } from "../lib/useCssHeight";
+import { useShellFit } from "./useShellFit";
 import { ApiError } from "../api/http";
 import { signOutFailureFor } from "./SignIn";
 
@@ -29,9 +29,11 @@ export function AppShell({ meta, loadedVersion, children }: { meta: Meta; loaded
   const [dialog, setDialog] = useState<Dlg>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuBtn = useRef<HTMLButtonElement>(null);
+  const shellRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLElement>(null);
-  // The one number every sticky offset below the header derives from (--shell-head).
-  useCssHeight("--shell-head", () => headerRef.current, () => [headerRef.current]);
+  const navRef = useRef<HTMLElement>(null);
+  // Roomy or tight, and the numbers every sticky offset derives from (--shell-head, --shell-nav): useShellFit.
+  useShellFit(shellRef, headerRef, navRef);
   const memoryOffered = (meta.capabilities ?? []).includes(CapabilityMemory);
 
   // <title> carries the mode (SH-4).
@@ -97,7 +99,7 @@ export function AppShell({ meta, loadedVersion, children }: { meta: Meta; loaded
   const s = live.snapshot;
 
   return (
-    <div className="shell">
+    <div className="shell" ref={shellRef}>
       <a href="#main" className="skip-link">
         Skip to content
       </a>
@@ -136,7 +138,7 @@ export function AppShell({ meta, loadedVersion, children }: { meta: Meta; loaded
           ) : null}
         </div>
       </header>
-      <nav className="shell__nav" aria-label="Primary">
+      <nav className="shell__nav" aria-label="Primary" ref={navRef}>
         <ul>
           {nav.map((n) => {
             const current = location === n.path || location.startsWith(n.path + "/");
@@ -144,7 +146,7 @@ export function AppShell({ meta, loadedVersion, children }: { meta: Meta; loaded
               <li key={n.id}>
                 <Link href={n.path} aria-current={current ? "page" : undefined} className="nav__link">
                   <Glyph name={n.glyph} />
-                  <span>{n.label}</span>
+                  <span className="nav__label">{n.label}</span>
                 </Link>
               </li>
             );

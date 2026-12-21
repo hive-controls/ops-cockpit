@@ -64,14 +64,15 @@ test.describe("the server has a login secret", () => {
 
     // The event stream: live when the server serves one, the documented state otherwise.
     const indicator = page.locator(".live-indicator");
+    const word = indicator.locator(".live-word__now"); // the word shown, not the spares that reserve its width
     if (offered.includes(CapabilityStreamTyped)) {
       // UI spec 1.4: an open connection alone is not Live. A browser dispatches nothing for the
       // id-only cursor frame, but the server sends a ping at once after it, so Live follows
       // within seconds, too fast to assert Connecting here (the UI itself tolerates Connecting for up to
       // twice StreamPingInterval; the unit tests in src/live cover that rule).
-      await expect(indicator).toContainText("Live", { timeout: 5_000 });
+      await expect(word).toHaveText("Live", { timeout: 5_000 });
     } else {
-      await expect(indicator).toContainText("Paused");
+      await expect(word).toHaveText("Paused");
       await indicator.click();
       await expect(page.getByRole("group", { name: "Live updates" })).toContainText("This server does not offer live updates");
       await page.keyboard.press("Escape");

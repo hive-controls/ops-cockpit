@@ -442,7 +442,7 @@ test.describe("Bus inbox", () => {
     const bus = requestsTo(page, "/v1/bus/messages");
     await page.goto("/bus?project=wake-app");
     await expect(busRows(page)).toHaveCount(1);
-    await expect(page.locator(".live-indicator")).toContainText("Live", { timeout: 10_000 });
+    await expect(page.locator(".live-indicator .live-word__now")).toHaveText("Live", { timeout: 10_000 });
     await page.evaluate(() => ((window as unknown as { __loaded: number }).__loaded = 1));
     const before = bus.length;
     await post("/v1/bus/messages", [message(2, "wake-app", { subject: "Arrived after the page loaded" })]);
