@@ -56,7 +56,8 @@ export function useRereadAtLifeEnd(list: Approval[] | undefined): void {
   useEffect(() => {
     if (next === null) return;
     const wait = next - serverNow();
-    // A second past the end, so the server's own clock has passed it too; never sooner than 5 s again if it has not.
+    // A second past the end, so the server's own clock has passed it too; 5 s from now if the end has already passed.
+    // It fires once for each earliest end (no repeat while that end is unchanged).
     // Every approvals query reads again: the request leaves the pending list and joins the decided one.
     const t = setTimeout(() => void qc.invalidateQueries({ queryKey: approvalsKey }), wait > 0 ? wait + 1000 : 5000);
     return () => clearTimeout(t);

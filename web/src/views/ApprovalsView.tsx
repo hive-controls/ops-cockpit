@@ -2,7 +2,7 @@
 // floor blocked a command asks here; a person reads the whole command, compares the approval code with the code the
 // terminal printed, and approves with a passkey or refuses. The server only carries the answer: the machine checks it.
 // Every field is untrusted text from the server and is rendered as text only.
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ApiError, NetworkError } from "../api/http";
 import { postApprove, postDeny, rereadApproval, useApproval, useDecidedApprovals, usePendingApprovals } from "../api/approvals";
@@ -11,10 +11,11 @@ import { Chip } from "../components/Chip";
 import { DataState } from "../components/DataState";
 import { Glyph } from "../components/Icon";
 import { useAnnounce } from "../components/LiveRegion";
-import { EmptyState } from "../components/states";
+import { EmptyState, ErrorState } from "../components/states";
 import { DateTime } from "../components/Time";
-import { ApprovalMaxReasonBytes, ApprovalStateDenied, ApprovalStatePending, type Approval, type ApprovalAssertion, type Node } from "../generated/cockpitapi";
+import { ApprovalMaxReasonBytes, ApprovalStateDenied, ApprovalStateExpired, ApprovalStatePending, type Approval, type ApprovalAssertion, type Node } from "../generated/cockpitapi";
 import { bodyText } from "../lib/text";
+import { parseTime } from "../lib/time";
 import {
   clockNote,
   decisionWords,
@@ -25,7 +26,8 @@ import {
   sentLine,
   statusWords,
 } from "../approvals/model";
-import { CommandBox, CommandLength, Countdown, LastSeen, useCountdown, useSeenOnce } from "../approvals/parts";
+import { useScreenGate } from "../approvals/gate";
+import { CommandBox, CommandLength, Countdown, LastSeen, useCountdown } from "../approvals/parts";
 import { approveWithPasskey, PasskeyError } from "../approvals/webauthn";
 
 /** What this page sent for a request, so its card stays on screen and can say whose answer the server kept. */
@@ -93,8 +95,8 @@ function Rules({ a }: { a: Approval }) {
 function MachineLine({ a, nodes }: { a: Approval; nodes: Node[] | undefined }) {
   return (
     <div className="approval__machine">
-      <span className="approval__machine-id">
-        <bdi>{a.machine_id}</bdi>
+      <span className="approval__machine-id" dir="ltr" translate="no">
+        {a.machine_id}
       </span>
       {isAdminUpload(a) ? (
         <Chip tone="inert" glyph="warn">
@@ -106,23 +108,41 @@ function MachineLine({ a, nodes }: { a: Approval; nodes: Node[] | undefined }) {
   );
 }
 
-/** One pending request (flow step 5). */
-function PendingCard({ a, nodes, onSent }: { a: Approval; nodes: Node[] | undefined; onSent: (id: string, s: Sent) => void }) {
+/**
+ * One request in "Waiting for you" (flow step 5). While `live` (the server lists it as pending) it has Approve and Refuse,
+ * gated by the screen (approvals/gate.ts). Once it is no longer live without an answer from this page (answered
+ * elsewhere, expired, gone), it stays where it is, without buttons, saying what the server now stores.
+ */
+function RequestCard({ a, live, nodes, onSent }: { a: Approval; live: boolean; nodes: Node[] | undefined; onSent: (id: string, s: Sent) => void }) {
   const qc = useQueryClient();
   const announce = useAnnounce();
   const headId = useId();
   const cmdId = useId();
   const reasonId = useId();
   const endRef = useRef<HTMLSpanElement>(null);
-  const seenEnd = useSeenOnce(endRef);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const controlsRef = useRef<HTMLDivElement>(null);
+  const formRef = useRef<HTMLDivElement>(null);
+  const gate = useScreenGate({ end: endRef, box: boxRef, controls: controlsRef, form: formRef }, live);
+  // What the ceremony checks once it returns: the card still shows this request, and the request is still waiting.
+  const now = useRef({ id: a.request_id, live });
+  useEffect(() => {
+    now.current = { id: a.request_id, live };
+    return () => {
+      now.current = { id: "", live: false };
+    };
+  });
   const end = lifeEnd(a);
   // No wake arrives for an expiry by time: the shell reads every approvals list again a second after the earliest end.
-  const left = useCountdown(end);
+  const left = useCountdown(live ? end : null);
   const expired = left !== null && left <= 0;
+  const stored = useApproval(a.request_id, !live);
   const [busy, setBusy] = useState<"approve" | "deny" | null>(null);
   const [line, setLine] = useState<string | null>(null);
   const [refusing, setRefusing] = useState(false);
   const [reason, setReason] = useState("");
+  // An assertion whose post failed on the way (network): the server may hold it, so a finished card can say so.
+  const [lost, setLost] = useState<ApprovalAssertion | null>(null);
   const admin = isAdminUpload(a);
   const hints = hintsOf(a);
   const ascii = printableAscii(a.command_text);
@@ -130,45 +150,57 @@ function PendingCard({ a, nodes, onSent }: { a: Approval; nodes: Node[] | undefi
   const reasonBytes = new TextEncoder().encode(reason).length;
 
   const approve = async () => {
-    if (!hints) return;
+    // Everything that reaches the prompt and the post is this card's own request, as it was at the tap.
+    const req = a;
+    const h = hintsOf(req);
+    if (!h) return;
     setBusy("approve");
     setLine(null);
     let assertion: ApprovalAssertion;
     try {
-      assertion = await approveWithPasskey(a.challenge, hints.rpId, hints.credentialIds);
+      assertion = await approveWithPasskey(req.challenge, h.rpId, h.credentialIds);
     } catch (e) {
       setLine(e instanceof PasskeyError ? e.message : "The passkey prompt did not finish. Nothing was sent.");
       setBusy(null);
       return;
     }
+    if (now.current.id !== req.request_id || !now.current.live) {
+      setLine("This request stopped waiting while the passkey prompt was open. Nothing was sent.");
+      setBusy(null);
+      return;
+    }
     try {
-      await postApprove(a.request_id, assertion);
-      announce(`Sent; waiting for ${a.machine_id} to check it`);
-      onSent(a.request_id, { kind: "approve", assertion, conflict: false });
+      await postApprove(req.request_id, assertion);
+      announce(`Sent; waiting for ${req.machine_id} to check it`);
+      onSent(req.request_id, { kind: "approve", assertion, conflict: false });
     } catch (e) {
-      if (e instanceof ApiError && e.status === 409) onSent(a.request_id, { kind: "approve", assertion, conflict: true });
-      else setLine(postFailure(e));
+      if (e instanceof ApiError && e.status === 409) onSent(req.request_id, { kind: "approve", assertion, conflict: true });
+      else {
+        if (e instanceof NetworkError) setLost(assertion);
+        setLine(postFailure(e));
+      }
     } finally {
       setBusy(null);
-      void rereadApproval(qc, a.request_id);
+      void rereadApproval(qc, req.request_id);
     }
   };
 
   const deny = async (ev: FormEvent) => {
     ev.preventDefault();
-    if (reasonBytes > ApprovalMaxReasonBytes) return;
+    if (reasonBytes > ApprovalMaxReasonBytes || !gate.formSettled) return;
+    const id = a.request_id;
     setBusy("deny");
     setLine(null);
     try {
-      await postDeny(a.request_id, reason);
+      await postDeny(id, reason);
       announce("Refused");
-      onSent(a.request_id, { kind: "deny", conflict: false });
+      onSent(id, { kind: "deny", conflict: false });
     } catch (e) {
-      if (e instanceof ApiError && e.status === 409) onSent(a.request_id, { kind: "deny", conflict: true });
+      if (e instanceof ApiError && e.status === 409) onSent(id, { kind: "deny", conflict: true });
       else setLine(postFailure(e));
     } finally {
       setBusy(null);
-      void rereadApproval(qc, a.request_id);
+      void rereadApproval(qc, id);
     }
   };
 
@@ -177,10 +209,22 @@ function PendingCard({ a, nodes, onSent }: { a: Approval; nodes: Node[] | undefi
   else if (!hints) blocked = "This request carries no passkey ids, so it cannot be approved here. You can refuse it.";
   else if (expired) blocked = "This request has expired. The machine can ask again.";
   else if (!ascii) blocked = "This command holds characters outside printable ASCII. No machine sends such a request: do not approve it.";
-  else if (!seenEnd) blocked = "Read the whole command first: Approve is enabled once its end has been on screen.";
+  else if (!gate.fits) blocked = "The page is wider than the screen, so part of the command may be hidden. Approve is off until the whole command fits.";
+  else if (!gate.endSeen) blocked = "Read the whole command first: Approve is enabled once its end has been on screen.";
+
+  let finished: string | null = null;
+  if (!live) {
+    const s = stored.data;
+    if (stored.error instanceof ApiError && stored.error.status === 404) finished = "This request is no longer on the server.";
+    else if (!s) finished = stored.isError ? "No longer waiting. Could not read what the server stores." : "No longer waiting. Reading what the server stores…";
+    else if (s.state === ApprovalStatePending) finished = "The server no longer lists this request as waiting.";
+    else if (s.state === ApprovalStateExpired) finished = "No longer waiting: it expired before anyone answered.";
+    else if (lost && s.assertion?.credential_id === lost.credential_id) finished = "No longer waiting: approved with this passkey, perhaps by your tap whose answer was lost.";
+    else finished = `No longer waiting: ${decisionWords(s)}.`;
+  }
 
   return (
-    <article className="card approval" aria-labelledby={headId}>
+    <article className={live ? "card approval" : "card approval approval--finished"} aria-labelledby={headId}>
       <h3 id={headId} className="visually-hidden">
         Request from {a.machine_id}
       </h3>
@@ -191,59 +235,73 @@ function PendingCard({ a, nodes, onSent }: { a: Approval; nodes: Node[] | undefi
         <p className="approval__label" id={cmdId}>
           The whole command
         </p>
-        <CommandBox text={a.command_text} endRef={endRef} labelledBy={cmdId} />
+        <CommandBox text={a.command_text} endRef={endRef} boxRef={boxRef} labelledBy={cmdId} />
         <CommandLength text={a.command_text} />
       </div>
       <div className="approval__code-block">
         <p className="approval__label">Approval code</p>
-        <p className="approval__code">
-          <bdi>{a.approval_code}</bdi>
+        <p className="approval__code" dir="ltr" translate="no">
+          {a.approval_code}
         </p>
         <p className="muted">Compare it with the code the terminal printed. If they differ, refuse.</p>
       </div>
-      <Countdown left={left} ended="Expired" />
-      {note ? (
-        <p className="muted approval__note">
-          <Glyph name="warn" /> {note}
+      {finished !== null ? (
+        <p className="approval__sent" role="status">
+          {finished}
         </p>
-      ) : null}
-      <div className="approval__actions">
-        {admin || !hints ? null : (
-          <button type="button" className="btn btn--primary" disabled={blocked !== null || busy !== null} aria-describedby={blocked ? `${headId}-why` : undefined} onClick={() => void approve()}>
-            <Glyph name="lock" />
-            {busy === "approve" ? "Waiting for the passkey…" : "Approve with passkey"}
-          </button>
-        )}
-        {refusing ? null : (
-          <button type="button" className="btn btn--danger" onClick={() => setRefusing(true)}>
-            Refuse
-          </button>
-        )}
-      </div>
-      {blocked ? (
-        <p id={`${headId}-why`} className="muted">
-          {blocked}
-        </p>
-      ) : null}
-      {refusing ? (
-        <form className="approval__refuse" onSubmit={(ev) => void deny(ev)}>
-          <div className="field">
-            <label htmlFor={reasonId}>Reason (optional)</label>
-            <textarea id={reasonId} rows={2} value={reason} onChange={(e) => setReason(e.target.value)} aria-describedby={`${reasonId}-size`} />
-            <span id={`${reasonId}-size`} className={reasonBytes > ApprovalMaxReasonBytes ? "field__error" : "muted"}>
-              {reasonBytes} of {ApprovalMaxReasonBytes} bytes
-            </span>
+      ) : (
+        <>
+          <Countdown left={left} ended="Expired" />
+          {note ? (
+            <p className="muted approval__note">
+              <Glyph name="warn" /> {note}
+            </p>
+          ) : null}
+          <div className="approval__actions" ref={controlsRef}>
+            {admin || !hints ? null : (
+              <button
+                type="button"
+                className="btn btn--primary"
+                disabled={blocked !== null || !gate.settled || busy !== null}
+                aria-describedby={blocked ? `${headId}-why` : undefined}
+                onClick={() => void approve()}
+              >
+                <Glyph name="lock" />
+                {busy === "approve" ? "Waiting for the passkey…" : "Approve with passkey"}
+              </button>
+            )}
+            {refusing ? null : (
+              <button type="button" className="btn btn--danger" disabled={!gate.settled} onClick={() => setRefusing(true)}>
+                Refuse
+              </button>
+            )}
           </div>
-          <div className="approval__actions">
-            <button type="submit" className="btn btn--danger" disabled={busy === "deny" || reasonBytes > ApprovalMaxReasonBytes}>
-              {busy === "deny" ? "Refusing…" : "Refuse this request"}
-            </button>
-            <button type="button" className="btn" disabled={busy === "deny"} onClick={() => setRefusing(false)}>
-              Keep it
-            </button>
-          </div>
-        </form>
-      ) : null}
+          {blocked ? (
+            <p id={`${headId}-why`} className="muted">
+              {blocked}
+            </p>
+          ) : null}
+          {refusing ? (
+            <form className="approval__refuse" onSubmit={(ev) => void deny(ev)}>
+              <div className="field">
+                <label htmlFor={reasonId}>Reason (optional)</label>
+                <textarea id={reasonId} rows={2} value={reason} onChange={(e) => setReason(e.target.value)} aria-describedby={`${reasonId}-size`} />
+                <span id={`${reasonId}-size`} className={reasonBytes > ApprovalMaxReasonBytes ? "field__error" : "muted"}>
+                  {reasonBytes} of {ApprovalMaxReasonBytes} bytes
+                </span>
+              </div>
+              <div className="approval__actions" ref={formRef}>
+                <button type="submit" className="btn btn--danger" disabled={busy === "deny" || reasonBytes > ApprovalMaxReasonBytes || !gate.formSettled}>
+                  {busy === "deny" ? "Refusing…" : "Refuse this request"}
+                </button>
+                <button type="button" className="btn" disabled={busy === "deny"} onClick={() => setRefusing(false)}>
+                  Keep it
+                </button>
+              </div>
+            </form>
+          ) : null}
+        </>
+      )}
       {line ? (
         <p className="field__error" role="alert">
           <Glyph name="error" /> {line}
@@ -261,8 +319,10 @@ function SentCard({ id, sent, nodes }: { id: string; sent: Sent; nodes: Node[] |
   const mine = sent.kind === "approve" ? sameAssertion(a.assertion, sent.assertion) : a.state === ApprovalStateDenied && !a.assertion;
   let line: string;
   if (a.state === ApprovalStatePending) line = "The server still reads this request as waiting.";
+  else if (a.state === ApprovalStateExpired) line = "It expired before your answer arrived.";
   else if (a.state === ApprovalStateDenied) line = mine && !sent.conflict ? "Refused." : `Already answered: ${decisionWords(a)}.`;
   else if (sent.kind === "approve" && mine) line = sentLine(a);
+  else if (sent.kind === "approve" && a.assertion && a.assertion.credential_id === sent.assertion?.credential_id) line = "Already approved with this passkey, perhaps by your earlier tap.";
   else line = `Already answered before yours: ${decisionWords(a)}.`;
   return (
     <article className="card approval approval--sent">
@@ -296,8 +356,8 @@ function DecidedItem({ a }: { a: Approval }) {
   return (
     <li className="card approval approval--decided">
       <div className="approval__machine">
-        <span className="approval__machine-id">
-          <bdi>{a.machine_id}</bdi>
+        <span className="approval__machine-id" dir="ltr" translate="no">
+          {a.machine_id}
         </span>
         {isAdminUpload(a) ? <span className="muted">admin upload: not from an enrolled machine</span> : null}
       </div>
@@ -323,12 +383,56 @@ function DecidedItem({ a }: { a: Approval }) {
   );
 }
 
+/**
+ * The cards of "Waiting for you", in the order they were first shown: oldest first, a new request added at the end. A card
+ * never leaves or moves by itself; "Clear finished" (or leaving the view) removes the cards that no longer wait.
+ */
+interface Shown {
+  order: string[];
+  last: Map<string, Approval>; // the latest copy the pending list gave of each shown request
+  cleared: Set<string>; // ids the person cleared: never shown again in this view
+}
+
+const receivedAt = (a: Approval) => parseTime(a.received_at) ?? 0;
+const oldestFirst = (x: Approval, y: Approval) => receivedAt(x) - receivedAt(y) || (x.request_id < y.request_id ? -1 : x.request_id > y.request_id ? 1 : 0);
+
+function withArrivals(s: Shown, list: Approval[]): Shown {
+  const known = new Set(s.order);
+  const fresh = list.filter((a) => !known.has(a.request_id) && !s.cleared.has(a.request_id)).sort(oldestFirst);
+  const last = new Map(s.last);
+  for (const a of list) if (known.has(a.request_id) || fresh.includes(a)) last.set(a.request_id, a);
+  return { order: [...s.order, ...fresh.map((a) => a.request_id)], last, cleared: s.cleared };
+}
+
 export function ApprovalsView({ fleetOffered }: { fleetOffered: boolean }) {
   const pending = usePendingApprovals(true);
   const decided = useDecidedApprovals(true);
   const nodes = useNodes(fleetOffered).data;
   const [sent, setSent] = useState<Map<string, Sent>>(new Map());
+  const [shown, setShown] = useState<Shown>({ order: [], last: new Map(), cleared: new Set() });
+  const [from, setFrom] = useState<Approval[] | undefined>(undefined);
+  if (pending.data !== from) {
+    // Adjusting state to a new list while rendering (not in an effect), so the new cards are there in the same paint.
+    setFrom(pending.data);
+    setShown((s) => withArrivals(s, pending.data ?? []));
+  }
   const onSent = (id: string, s: Sent) => setSent((m) => new Map(m).set(id, s));
+  const live = new Map((pending.data ?? []).map((a) => [a.request_id, a]));
+  const isFinished = (id: string) => sent.has(id) || !live.has(id);
+  const finishedCount = shown.order.filter(isFinished).length;
+  const clearFinished = () => {
+    const gone = shown.order.filter(isFinished);
+    setShown((s) => {
+      const last = new Map(s.last);
+      for (const id of gone) last.delete(id);
+      return { order: s.order.filter((id) => !gone.includes(id)), last, cleared: new Set([...s.cleared, ...gone]) };
+    });
+    setSent((m) => {
+      const n = new Map(m);
+      for (const id of gone) n.delete(id);
+      return n;
+    });
+  };
 
   return (
     <section className="approvals">
@@ -342,34 +446,35 @@ export function ApprovalsView({ fleetOffered }: { fleetOffered: boolean }) {
         the terminal printed, then approve with your passkey or refuse. The machine checks every answer itself. The Cockpit cannot approve anything by itself, but you must
         trust it to show you the true command.
       </p>
-      {sent.size > 0 ? (
-        <section aria-labelledby="approvals-sent">
-          <h2 id="approvals-sent">Your answers</h2>
-          <div className="approvals__list">
-            {[...sent].map(([id, s]) => (
-              <SentCard key={id} id={id} sent={s} nodes={nodes} />
-            ))}
-          </div>
-        </section>
-      ) : null}
       <section aria-labelledby="approvals-pending">
-        <h2 id="approvals-pending">Waiting for you</h2>
-        <DataState
-          query={pending}
-          what="pending requests"
-          isEmpty={(d) => d.filter((a) => !sent.has(a.request_id)).length === 0}
-          empty={<EmptyState title="No request is waiting.">A request appears here when a machine asks.</EmptyState>}
-        >
-          {(list) => (
-            <div className="approvals__list">
-              {list
-                .filter((a) => !sent.has(a.request_id))
-                .map((a) => (
-                  <PendingCard key={a.request_id} a={a} nodes={nodes} onSent={onSent} />
-                ))}
-            </div>
-          )}
-        </DataState>
+        <div className="approvals__head">
+          <h2 id="approvals-pending">Waiting for you</h2>
+          <button type="button" className="btn" disabled={finishedCount === 0} onClick={clearFinished}>
+            Clear finished
+          </button>
+        </div>
+        {pending.data === undefined ? (
+          <DataState query={pending} what="pending requests">
+            {() => null}
+          </DataState>
+        ) : (
+          <>
+            {shown.order.length === 0 ? (
+              <EmptyState title="No request is waiting.">A request appears here when a machine asks.</EmptyState>
+            ) : (
+              <div className="approvals__list">
+                {shown.order.map((id) => {
+                  const s = sent.get(id);
+                  if (s) return <SentCard key={id} id={id} sent={s} nodes={nodes} />;
+                  const a = live.get(id) ?? shown.last.get(id);
+                  return a ? <RequestCard key={id} a={a} live={live.has(id)} nodes={nodes} onSent={onSent} /> : null;
+                })}
+              </div>
+            )}
+            {/* Below the cards, never above them: a line that appears must not move a card's buttons. */}
+            {pending.status === "error" ? <ErrorState inline what="pending requests" error={pending.error} lastLoadedAt={pending.dataUpdatedAt || undefined} onRetry={() => void pending.refetch()} /> : null}
+          </>
+        )}
       </section>
       <section aria-labelledby="approvals-decided">
         <h2 id="approvals-decided">Decided</h2>

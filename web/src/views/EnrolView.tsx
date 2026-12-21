@@ -21,7 +21,8 @@ type Step =
   | { kind: "registered"; r: Registered }
   | { kind: "done"; result: EnrolmentResult }
   | { kind: "taken" } // another key completed this enrolment first (409, completed)
-  | { kind: "expired" };
+  | { kind: "unclear" } // 409, and the enrolment could not be read again
+  | { kind: "expired"; madeKey: boolean };
 
 const ENROLMENT_ID = /^[0-9a-f]{32}$/;
 
@@ -90,8 +91,8 @@ export function EnrolView({ id }: { id: string }) {
   const header = (
     <dl className="card__fields enrol__facts">
       <dt>Machine</dt>
-      <dd>
-        <bdi>{en.machine_id}</bdi>
+      <dd dir="ltr" translate="no">
+        {en.machine_id}
       </dd>
       <dt>Label</dt>
       <dd>
@@ -108,13 +109,13 @@ export function EnrolView({ id }: { id: string }) {
         <ol className="enrol__steps">
           <li>
             Type this enrolment code:
-            <p className="approval__code enrol__code">
-              <bdi>{step.result.code}</bdi>
+            <p className="approval__code enrol__code" dir="ltr" translate="no">
+              {step.result.code}
             </p>
           </li>
           <li>
             The terminal then prints a key fingerprint. Compare it with this one, group by group:
-            <p className="enrol__fingerprint">
+            <p className="enrol__fingerprint" dir="ltr" translate="no">
               <code>{step.result.fingerprint}</code>
             </p>
           </li>
@@ -134,6 +135,17 @@ export function EnrolView({ id }: { id: string }) {
       </Plain>
     );
   }
+  if (step.kind === "unclear") {
+    return (
+      <Plain title="Could not tell what happened">
+        {header}
+        <p role="alert">
+          The server refused the completion and could not be read again, so this page cannot tell whether this passkey was stored. It shows no code and no fingerprint.
+          Answer no at the terminal, then start a new enrolment there.
+        </p>
+      </Plain>
+    );
+  }
   if (en.state === EnrolmentCompleted) {
     return (
       <Plain title="This enrolment is already completed">
@@ -143,10 +155,13 @@ export function EnrolView({ id }: { id: string }) {
     );
   }
   if (en.state === EnrolmentExpired || step.kind === "expired" || timeUp) {
+    // After step 1 this device holds a new passkey that no machine will ever trust; only the server stored nothing.
+    const madeKey = step.kind === "registered" || (step.kind === "expired" && step.madeKey);
     return (
       <Plain title="This enrolment has expired">
         {header}
-        <p>Nothing was registered. Start a new enrolment at the terminal: opskit approvals enroll.</p>
+        <p>The server stored no passkey for this enrolment. Start a new enrolment at the terminal: opskit approvals enroll.</p>
+        {madeKey ? <p>This device now holds the passkey created in step 1. No machine will use it: you can delete it in this device's passkey settings.</p> : null}
       </Plain>
     );
   }
@@ -194,9 +209,9 @@ export function EnrolView({ id }: { id: string }) {
           const now = await fetchEnrolment(en.enrolment_id);
           if (now.state === EnrolmentCompleted && now.completion?.public_key_spki === result.completion.public_key_spki) setStep({ kind: "done", result });
           else if (now.state === EnrolmentCompleted) setStep({ kind: "taken" });
-          else setStep({ kind: "expired" });
+          else setStep({ kind: "expired", madeKey: true });
         } catch {
-          setStep({ kind: "taken" });
+          setStep({ kind: "unclear" });
         }
         return;
       }

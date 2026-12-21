@@ -94,6 +94,62 @@ describe("the enrolment page", () => {
     expect(net.count("POST", `/v1/approval-enrolments/${ID}/complete`)).toBe(1);
   });
 
+  it("on 409 because it expired meanwhile shows no code, and says the device may hold an unused passkey", async () => {
+    const e = exampleEnrolment();
+    let n = 0;
+    const net = mockNetwork({
+      "GET /v1/meta": { json: META },
+      "GET /v1/fleet/nodes": { json: { nodes: [] } },
+      "GET /v1/fleet-events/stream": { status: 404 },
+      "GET /v1/approvals": { json: { approvals: [] } },
+      [`GET /v1/approval-enrolments/${ID}`]: () => (n++ === 0 ? { json: e } : { json: { ...e, state: "expired" } }),
+      [`POST /v1/approval-enrolments/${ID}/complete`]: { status: 409, json: { error: "not open" } },
+    });
+    renderApp(PATH);
+    await runCeremony();
+    expect(await screen.findByRole("heading", { name: "This enrolment has expired" })).toBeInTheDocument();
+    expect(screen.getByText(/The server stored no passkey for this enrolment/)).toBeInTheDocument();
+    expect(screen.getByText(/This device now holds the passkey created in step 1/)).toBeInTheDocument();
+    expect(screen.queryByText(/Type this enrolment code/)).toBeNull();
+    expect(screen.queryByText(/fingerprint/i)).toBeNull();
+    expect(net.count("POST", `/v1/approval-enrolments/${ID}/complete`)).toBe(1);
+  });
+
+  it("on 409 when the enrolment cannot be read again says it cannot tell, shows no code, and says to answer no", async () => {
+    const e = exampleEnrolment();
+    let n = 0;
+    mockNetwork({
+      "GET /v1/meta": { json: META },
+      "GET /v1/fleet/nodes": { json: { nodes: [] } },
+      "GET /v1/fleet-events/stream": { status: 404 },
+      "GET /v1/approvals": { json: { approvals: [] } },
+      [`GET /v1/approval-enrolments/${ID}`]: () => (n++ === 0 ? { json: e } : { networkError: true }),
+      [`POST /v1/approval-enrolments/${ID}/complete`]: { status: 409, json: { error: "not open" } },
+    });
+    renderApp(PATH);
+    await runCeremony();
+    expect(await screen.findByRole("heading", { name: "Could not tell what happened" })).toBeInTheDocument();
+    expect(screen.getByText(/Answer no at the terminal/)).toBeInTheDocument();
+    expect(screen.queryByText(/Another key was registered/)).toBeNull();
+    expect(screen.queryByText(/Type this enrolment code/)).toBeNull();
+  });
+
+  it("keeps the code, the fingerprint and the machine id left to right and untranslated on a right-to-left page", async () => {
+    document.documentElement.setAttribute("dir", "rtl");
+    try {
+      server(exampleEnrolment());
+      renderApp(PATH);
+      await runCeremony();
+      await screen.findByRole("heading", { name: "Passkey registered: finish at the terminal" });
+      for (const el of [document.querySelector(".enrol__code")!, document.querySelector(".enrol__fingerprint")!, screen.getByText("M1")]) {
+        expect(el.getAttribute("dir")).toBe("ltr");
+        expect(el.getAttribute("translate")).toBe("no");
+      }
+    } finally {
+      document.documentElement.removeAttribute("dir");
+    }
+  });
+
   it("posts nothing when the browser gives no public key", async () => {
     const net = server(exampleEnrolment());
     wa.nextKey(null, -7);

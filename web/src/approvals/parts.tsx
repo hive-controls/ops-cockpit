@@ -9,12 +9,23 @@ import { formatCountdown, printableAscii } from "./model";
  * The whole command, never shortened, in a monospace box that wraps and never scrolls sideways, with its length. Each
  * space is its own element with a faint mark drawn by CSS as a background, so two spaces in a row or a space at the end
  * can be seen, while the text a screen reader reads or a copy takes is the command unchanged. `endRef` is an empty mark
- * after the last character: the card watches it to know the end of the command was on screen.
+ * after the last character: the card watches it to know the end of the command was visible. The box is always left to
+ * right and never translated, whatever the page's direction or a translator does (`dir`, `translate`).
  */
-export function CommandBox({ text, endRef, labelledBy }: { text: string; endRef?: RefObject<HTMLSpanElement | null>; labelledBy?: string }) {
+export function CommandBox({
+  text,
+  endRef,
+  boxRef,
+  labelledBy,
+}: {
+  text: string;
+  endRef?: RefObject<HTMLSpanElement | null>;
+  boxRef?: RefObject<HTMLDivElement | null>;
+  labelledBy?: string;
+}) {
   const parts = text.split(" ");
   return (
-    <div className="cmd" role="group" aria-labelledby={labelledBy}>
+    <div ref={boxRef} className="cmd" role="group" aria-labelledby={labelledBy} dir="ltr" translate="no">
       <code className="cmd__text">
         {parts.map((p, i) => (
           // The parts of one fixed string, in order: the index is their identity.
@@ -38,22 +49,6 @@ export function CommandLength({ text }: { text: string }) {
       {printableAscii(text) ? "" : " (it holds characters a machine never sends: do not approve it)"}
     </p>
   );
-}
-
-/** True once the element has been on screen at least once (it never goes back to false). */
-export function useSeenOnce(ref: RefObject<Element | null>): boolean {
-  const [seen, setSeen] = useState(false);
-  useEffect(() => {
-    if (seen) return;
-    const el = ref.current;
-    if (!el || typeof IntersectionObserver === "undefined") return;
-    const io = new IntersectionObserver((entries) => {
-      if (entries.some((e) => e.isIntersecting)) setSeen(true);
-    });
-    io.observe(el);
-    return () => io.disconnect();
-  }, [ref, seen]);
-  return seen;
 }
 
 /** Milliseconds left until `end` (server time), ticking every second. The re-read at the end is the shell's (useRereadAtLifeEnd). */

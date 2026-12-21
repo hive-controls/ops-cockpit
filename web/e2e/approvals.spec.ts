@@ -7,8 +7,12 @@
 // A passkey needs a secure context on a DNS name: Chromium reaches its server at http://localhost (an RP ID cannot be
 // an IP address). WebKit reaches its own at https://127.0.0.1 through the TLS front, which its double does not mind.
 //
-// COCKPIT_E2E_APPROVALS_OUT, when set, names a folder for the JSON fixtures (what the browser really sent) and the
-// screenshots of one run. Unset, nothing is written.
+// A card's buttons arm only once the end of its command was really visible and the buttons have not moved for a second
+// (src/approvals/gate.ts); Playwright's clicks wait for that. The list never moves a card by itself: the reviewer's
+// sequences (a request arriving above the one being read, a card above it leaving) are pinned below.
+//
+// COCKPIT_E2E_APPROVALS_OUT, when set, names a folder for the JSON fixtures (what the browser really sent, from one
+// enrolment and one key) and the screenshots of one run. Unset, nothing is written.
 import { execFileSync } from "node:child_process";
 import { createHash, createPublicKey, randomBytes, verify } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -27,6 +31,11 @@ const save = (name: string, value: unknown) => {
   if (!OUT) return;
   mkdirSync(join(OUT, "approvals-S5-fixtures"), { recursive: true });
   writeFileSync(join(OUT, "approvals-S5-fixtures", name), JSON.stringify(value, null, 2) + "\n");
+};
+const note = (name: string, text: string) => {
+  if (!OUT) return;
+  mkdirSync(join(OUT, "approvals-S5-fixtures"), { recursive: true });
+  writeFileSync(join(OUT, "approvals-S5-fixtures", name), text);
 };
 /** A screenshot in light and in dark, at the page's current size (Chromium only: one engine's pictures are enough). */
 const shot = async (page: Page, name: string) => {
@@ -156,7 +165,8 @@ async function credentialsDouble(context: BrowserContext) {
     // The prototypes' fields are getters, so the double's values are own properties defined over them.
     const fake = (rawId: ArrayBuffer, response: object) => Object.defineProperties(Object.create(PublicKeyCredential.prototype), { rawId: { value: rawId }, response: { value: response } });
     navigator.credentials.get = async (o?: CredentialRequestOptions) => {
-      w.__webauthn.push({ kind: "get", rpId: o?.publicKey?.rpId, ids: o?.publicKey?.allowCredentials?.length });
+      const ch = new Uint8Array(o?.publicKey?.challenge as ArrayBuffer);
+      w.__webauthn.push({ kind: "get", rpId: o?.publicKey?.rpId, ids: o?.publicKey?.allowCredentials?.length, challenge: btoa(String.fromCharCode(...ch)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") });
       const r = Object.create(AuthenticatorAssertionResponse.prototype);
       Object.defineProperties(r, {
         authenticatorData: { value: buf(1, 2, 3) },
@@ -215,25 +225,16 @@ test("enrol: the page registers a passkey and proves it; the stored registration
   await page.setViewportSize({ width: 390, height: 844 });
   await authenticator(page);
   const intent = await enrolment("M1");
-  save("enrolment-as-created.json", { origin: base(), rp_id: intent.rp_id, enrolment: intent });
   await signedIn(page, `/approvals/enrol/${intent.enrolment_id}`);
   await expect(page.getByRole("heading", { level: 1, name: "Enrol a passkey for phone approval" })).toBeVisible();
   await expect(page.getByText("workstation-a")).toBeVisible();
-  await shot(page, "enrol-before");
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await shot(page, "enrol-before");
-  await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: /Step 1 of 2/ }).click();
   await page.getByRole("button", { name: /Step 2 of 2/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Passkey registered: finish at the terminal" })).toBeVisible();
-  await shot(page, "enrol-after");
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await shot(page, "enrol-after");
 
   const e = (await call(read, "GET", `/v1/approval-enrolments/${intent.enrolment_id}`)).json;
   expect(e.state).toBe("completed");
   const c = e.completion;
-  save("enrolment-completion-as-posted.json", { origin: base(), rp_id: intent.rp_id, completion: c });
   // The registration: type, challenge, origin.
   const reg = clientData(c.client_data_json);
   expect(reg).toMatchObject({ type: "webauthn.create", challenge: intent.reg_challenge, origin: base() });
@@ -268,12 +269,24 @@ async function approveFlow(page: Page, machineId: string) {
   await page.setViewportSize({ width: 390, height: 844 });
   const { cdp, authenticatorId } = await authenticator(page);
   // Enrol on this page's authenticator first (the enrolment test's authenticator went with its page).
+  // The fixtures come from this one enrolment and this one key, so the approval's signature can be checked from them.
   const intent = await enrolment(machineId);
+  save("enrolment-as-created.json", { origin: base(), rp_id: intent.rp_id, enrolment: intent });
   await signedIn(page, `/approvals/enrol/${intent.enrolment_id}`);
+  await expect(page.getByRole("heading", { level: 1, name: "Enrol a passkey for phone approval" })).toBeVisible();
+  await shot(page, "enrol-before");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await shot(page, "enrol-before");
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: /Step 1 of 2/ }).click();
   await page.getByRole("button", { name: /Step 2 of 2/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Passkey registered: finish at the terminal" })).toBeVisible();
+  await shot(page, "enrol-after");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await shot(page, "enrol-after");
+  await page.setViewportSize({ width: 390, height: 844 });
   const c = (await call(read, "GET", `/v1/approval-enrolments/${intent.enrolment_id}`)).json.completion;
+  save("enrolment-completion-as-posted.json", { origin: base(), rp_id: intent.rp_id, completion: c });
   const { credentials } = await cdp.send("WebAuthn.getCredentials", { authenticatorId });
   expect(credentials.map((x) => x.credentialId)).toContain(Buffer.from(c.credential_id, "base64url").toString("base64"));
 
@@ -292,6 +305,22 @@ async function approveFlow(page: Page, machineId: string) {
   const a = await stored(body.request_id);
   expect(a.state).toBe("approved");
   save("assertion-as-posted.json", { origin: base(), rp_id: intent.rp_id, request_id: body.request_id, assertion: a.assertion });
+  note(
+    "README.md",
+    [
+      "# Phone approval fixtures (one run, one enrolment, one key)",
+      "",
+      "Written by `web/e2e/approvals.spec.ts` (the approve test, Chromium, virtual authenticator) against the real server.",
+      "",
+      "- `enrolment-as-created.json`: the enrolment as the machine created it (`rp_id`, `reg_challenge`, `pop_challenge`).",
+      "- `enrolment-completion-as-posted.json`: what the page posted to complete it: the new key (`public_key_spki`, `public_key_alg`), its `credential_id`, the registration's `client_data_json`, and the `proof` assertion over `pop_challenge`.",
+      "- `request-as-uploaded.json`: the approval request as the machine uploaded it, with `rp_id` and `credential_ids` (the completion's `credential_id`).",
+      "- `assertion-as-posted.json`: the assertion the page posted to approve that request, as the server stored it.",
+      "",
+      "To check the approval from these files alone: the signature in `assertion-as-posted.json` verifies with the completion's `public_key_spki` (algorithm `public_key_alg`) over `authenticator_data` followed by SHA-256(`client_data_json`), all base64url; `client_data_json` holds `type` webauthn.get, the request's `challenge` and the `origin`; the first 32 bytes of `authenticator_data` are SHA-256(`rp_id`). The proof in the completion verifies the same way over `pop_challenge`.",
+      "",
+    ].join("\n"),
+  );
   const cd = clientData(a.assertion.client_data_json);
   expect(cd).toMatchObject({ type: "webauthn.get", challenge: body.challenge, origin: base() });
   expect(signatureHolds(c.public_key_spki, c.public_key_alg, a.assertion)).toBe(true);
@@ -416,7 +445,9 @@ test("expiry by the page's own count: the card counts down, ends, and the page r
   await signedIn(page, "/approvals");
   const card = page.getByRole("article", { name: "Request from M4" });
   await expect(card.getByText(/Expires in 0:0\d/)).toBeVisible();
-  await expect(card).toHaveCount(0, { timeout: 20_000 }); // re-read: it left pending
+  // Re-read: it left pending. The card stays where it was, without buttons, until the person clears it.
+  await expect(card.getByText("No longer waiting: it expired before anyone answered.")).toBeVisible({ timeout: 20_000 });
+  await expect(card.getByRole("button")).toHaveCount(0);
   const decided = page.locator(".approval--decided").filter({ hasText: body.command_text }).filter({ hasText: "M4" });
   await expect(decided.getByText("expired before anyone answered")).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
@@ -449,8 +480,12 @@ test("a wake from a second browser updates the first, and the nav dot follows th
   await expect(second.getByText("Refused.", { exact: true })).toBeVisible();
   await other.close();
 
-  await expect(page.getByRole("article", { name: "Request from M5" })).toHaveCount(0);
+  const mine = page.getByRole("article", { name: "Request from M5" });
+  await expect(mine.getByText("No longer waiting: refused by a person.")).toBeVisible();
+  await expect(mine.getByRole("button")).toHaveCount(0);
   await expect(nav.getByRole("link", { name: "Approvals", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Clear finished" }).click();
+  await expect(mine).toHaveCount(0);
   expect((await stored(body.request_id)).state).toBe("denied");
 });
 
@@ -472,6 +507,198 @@ test("hostile text in every text field is rendered as text", async ({ page }) =>
   }));
   expect(injected).toEqual({ pwned: undefined, tags: 0 });
   expect((await call(real.human, "POST", `/v1/approvals/${live.request_id}/deny`, {})).status).toBe(200);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// What the person reads is what they sign: no card moves under the finger, nothing is cut off, nothing is reordered
+
+/** Refuses every pending request, so a test starts with an empty list. */
+async function clearPending() {
+  const list = ((await call(read, "GET", "/v1/approvals?state=pending&limit=100")).json.approvals ?? []) as { request_id: string }[];
+  for (const a of list) expect((await call(real.human, "POST", `/v1/approvals/${a.request_id}/deny`, {})).status).toBe(200);
+}
+
+/** The button under a point, and the card it belongs to. */
+const underPoint = (page: Page, x: number, y: number) =>
+  page.evaluate(([px, py]) => {
+    const b = document.elementFromPoint(px!, py!)?.closest("button");
+    return b ? { text: b.textContent, disabled: b.disabled, card: b.closest("article")?.querySelector("h3")?.textContent ?? null } : null;
+  }, [x, y]);
+const signedChallenges = (page: Page) => page.evaluate(() => (window as unknown as { __webauthn: { kind: string; challenge: string }[] }).__webauthn.filter((c) => c.kind === "get").map((c) => c.challenge));
+
+for (const run of [
+  { name: "R1a phone, scrolled, scroll anchoring on", width: 390, height: 844, anchor: true },
+  { name: "R1b phone, scrolled, no scroll anchoring (as Safari)", width: 390, height: 844, anchor: false },
+  { name: "R1c desktop, no scroll", width: 1280, height: 1000, anchor: true },
+]) {
+  test(`a request that arrives while A is read is added below; A's Approve stays where it was, and a tap there approves A or nothing (${run.name})`, async ({ page, context }) => {
+    await credentialsDouble(context);
+    await clearPending();
+    await page.setViewportSize({ width: run.width, height: run.height });
+    const a = await upload({ machineId: "mach-A", command: "git push --force origin main" });
+    await signedIn(page, "/approvals");
+    if (!run.anchor) await page.evaluate(() => void (document.documentElement.style.overflowAnchor = "none"));
+    const cardA = page.getByRole("article", { name: "Request from mach-A" });
+    await cardA.locator(".cmd__end").scrollIntoViewIfNeeded();
+    const approveA = cardA.getByRole("button", { name: "Approve with passkey" });
+    await expect(approveA).toBeEnabled();
+    const before = (await approveA.boundingBox())!;
+    const x = before.x + before.width / 2;
+    const y = before.y + before.height / 2;
+    await page.mouse.move(x, y);
+    const b = await upload({ machineId: "mach-B", command: "git push --force origin prod" });
+    await expect(page.getByRole("article", { name: "Request from mach-B" })).toBeVisible();
+    const after = (await approveA.boundingBox())!;
+    expect({ x: after.x, y: after.y }).toEqual({ x: before.x, y: before.y });
+    const under = await underPoint(page, x, y);
+    expect(under === null || under.disabled || under.card === "Request from mach-A", JSON.stringify(under)).toBe(true);
+    await page.mouse.click(x, y);
+    if (under && !under.disabled) await expect(page.getByText("Sent; waiting for mach-A to check it.")).toBeVisible();
+    else await page.waitForTimeout(500);
+    expect((await stored(b.request_id)).state).toBe("pending");
+    expect(["pending", "approved"]).toContain((await stored(a.request_id)).state);
+    expect((await signedChallenges(page)).every((c) => c === a.challenge)).toBe(true);
+    if (run.width === 390 && run.anchor) await shot(page, "arrival-below");
+    await clearPending();
+  });
+}
+
+test("R11: a card above A leaves; it stays in place, finished, and a tap at A's old place approves A or nothing, never the card below", async ({ page, context }) => {
+  await credentialsDouble(context);
+  await clearPending();
+  await page.setViewportSize({ width: 1280, height: 1400 });
+  const x0 = await upload({ machineId: "mach-X", command: "git push --force origin x" });
+  const a = await upload({ machineId: "mach-A", command: "git push --force origin main" });
+  const c = await upload({ machineId: "mach-C", command: "git push --force origin c" });
+  await signedIn(page, "/approvals");
+  const cardA = page.getByRole("article", { name: "Request from mach-A" });
+  await cardA.locator(".cmd__end").scrollIntoViewIfNeeded();
+  const approveA = cardA.getByRole("button", { name: "Approve with passkey" });
+  await expect(approveA).toBeEnabled();
+  const box = (await approveA.boundingBox())!;
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  expect((await call(real.human, "POST", `/v1/approvals/${x0.request_id}/deny`, {})).status).toBe(200);
+  const cardX = page.getByRole("article", { name: "Request from mach-X" });
+  await expect(cardX.getByText("No longer waiting: refused by a person.")).toBeVisible();
+  // X lost its buttons and shrank, so A's Approve moved: it is off for a second (the backstop), then on again.
+  const moved = (await approveA.boundingBox())!;
+  expect(moved.y).toBeLessThan(box.y);
+  await expect(approveA).toBeDisabled({ timeout: 300 });
+  const under = await underPoint(page, x, y);
+  expect(under === null || under.disabled || under.card === "Request from mach-A", JSON.stringify(under)).toBe(true);
+  await page.mouse.click(x, y);
+  if (under && !under.disabled) await expect(page.getByText("Sent; waiting for mach-A to check it.")).toBeVisible();
+  else await page.waitForTimeout(500);
+  expect((await stored(c.request_id)).state).toBe("pending");
+  expect(["pending", "approved"]).toContain((await stored(a.request_id)).state);
+  expect((await signedChallenges(page)).every((ch) => ch === a.challenge)).toBe(true);
+  if ((await stored(a.request_id)).state === "pending") await expect(approveA).toBeEnabled();
+  // The order is the order of arrival; the finished card is still first until it is cleared.
+  const order = await page.locator("article h3").allTextContents();
+  expect(order.slice(0, 3)).toEqual(["Request from mach-X", "Request from mach-A", "Request from mach-C"]);
+  await shot(page, "finished");
+  await page.getByRole("button", { name: "Clear finished" }).click();
+  await expect(cardX).toHaveCount(0);
+  await clearPending();
+});
+
+test("at 320, 360 and 390 px with the root font at 100, 150 and 200 %, in light and dark, the page is never wider than the screen, the whole command box is inside it, and Approve waits until the end was really visible (not under the bottom nav)", async ({ page, context }) => {
+  test.setTimeout(600_000);
+  await credentialsDouble(context);
+  await clearPending();
+  const spaced = ("git push --force origin  feature-branch-name " + "x".repeat(60) + " ").repeat(20).slice(0, 1023) + " ";
+  const solid = ("git-push-force-origin-feature-branch-name-" + "y".repeat(60)).repeat(20).slice(0, 1024);
+  for (const [kind, command] of [
+    ["with spaces", spaced],
+    ["without a space", solid],
+  ] as const) {
+    expect(command.length).toBe(1024);
+    const body = await upload({ machineId: "Wide-M", command });
+    for (const width of [320, 360, 390]) {
+      for (const pct of [100, 150, 200]) {
+        const label = `${kind}, ${width} px, font ${pct} %`;
+        await page.setViewportSize({ width, height: 700 });
+        await signedIn(page, "/approvals");
+        await page.evaluate((p) => void (document.documentElement.style.fontSize = `${p}%`), pct);
+        const card = page.getByRole("article", { name: "Request from Wide-M" });
+        await expect(card).toBeVisible();
+        const approve = card.getByRole("button", { name: "Approve with passkey" });
+        for (const scheme of ["light", "dark"] as const) {
+          await page.emulateMedia({ colorScheme: scheme });
+          const m = await page.evaluate(() => {
+            const de = document.documentElement;
+            const b = document.querySelector(".cmd")!.getBoundingClientRect();
+            return { over: de.scrollWidth - de.clientWidth, left: b.left, right: b.right, vw: de.clientWidth };
+          });
+          expect(m.over, `${label}, ${scheme}: page wider than the screen`).toBeLessThanOrEqual(0);
+          expect(m.left, `${label}, ${scheme}: box starts off screen`).toBeGreaterThanOrEqual(0);
+          expect(m.right, `${label}, ${scheme}: box ends off screen`).toBeLessThanOrEqual(m.vw);
+          await expect(approve, `${label}, ${scheme}: Approve before the end was seen`).toBeDisabled();
+        }
+        await page.emulateMedia({ colorScheme: "light" });
+        if (width === 320 && pct === 200 && kind === "with spaces") await shot(page, "pending-top-font200");
+        // The end just under the bottom nav: on the screen, but covered. Approve stays off.
+        const placed = await page.evaluate(() => {
+          const end = document.querySelector(".cmd__end")!;
+          const nav = document.querySelector(".shell__nav")!.getBoundingClientRect();
+          const e0 = end.getBoundingClientRect();
+          window.scrollBy({ top: e0.top - (nav.top + Math.min(8, nav.height / 2)), behavior: "instant" });
+          const e = end.getBoundingClientRect();
+          return { endMid: e.top + e.height / 2, navTop: nav.top, navBottom: nav.bottom };
+        });
+        expect(placed.endMid, `${label}: the end is under the nav`).toBeGreaterThanOrEqual(placed.navTop);
+        expect(placed.endMid).toBeLessThanOrEqual(placed.navBottom);
+        await page.waitForTimeout(1200);
+        await expect(approve, `${label}: Approve with the end under the nav`).toBeDisabled();
+        // In the middle of the free band between the sticky header and the bottom nav: seen, and armed a second later.
+        const band = await page.evaluate(() => {
+          const head = document.querySelector(".shell__header")!.getBoundingClientRect();
+          const nav = document.querySelector(".shell__nav")!.getBoundingClientRect();
+          const e = document.querySelector(".cmd__end")!.getBoundingClientRect();
+          window.scrollBy({ top: e.top + e.height / 2 - (head.bottom + nav.top) / 2, behavior: "instant" });
+          return { head: head.height, free: nav.top - head.bottom };
+        });
+        console.log(`band ${label}: header ${Math.round(band.head)} px, free ${Math.round(band.free)} px of 700`);
+        await expect(approve, `${label}: Approve once the end was seen`).toBeEnabled();
+        if (width === 320 && pct === 200 && kind === "with spaces") await shot(page, "pending-end-font200");
+      }
+    }
+    expect((await call(real.human, "POST", `/v1/approvals/${body.request_id}/deny`, {})).status).toBe(200);
+  }
+});
+
+test("on a right-to-left page the command, the approval code and the machine id are drawn left to right and are not translated", async ({ page, context }) => {
+  await credentialsDouble(context);
+  await clearPending();
+  const commands = ["./deploy.sh --prod", "--force git push", "100 > 50", "git push origin :main &"];
+  for (const [i, command] of commands.entries()) await upload({ machineId: `rtl-${i}`, command });
+  await signedIn(page, "/approvals");
+  await page.evaluate(() => document.documentElement.setAttribute("dir", "rtl"));
+  for (const [i, command] of commands.entries()) {
+    const card = page.getByRole("article", { name: `Request from rtl-${i}` });
+    const drawn = await card.locator(".cmd__text").evaluate((code) => {
+      // The x of each character as drawn, in the order of the text: left to right means increasing x.
+      const xs: number[] = [];
+      const walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        for (let k = 0; k < (n.textContent ?? "").length; k++) {
+          const r = document.createRange();
+          r.setStart(n, k);
+          r.setEnd(n, k + 1);
+          xs.push(r.getBoundingClientRect().left);
+        }
+      }
+      return { direction: getComputedStyle(code).direction, increasing: xs.every((x, k) => k === 0 || x > xs[k - 1]!) };
+    });
+    expect(drawn, command).toEqual({ direction: "ltr", increasing: true });
+    for (const sel of [".cmd", ".approval__code", ".approval__machine-id"]) {
+      await expect(card.locator(sel).first()).toHaveAttribute("dir", "ltr");
+      await expect(card.locator(sel).first()).toHaveAttribute("translate", "no");
+    }
+  }
+  await clearPending();
 });
 
 // ---------------------------------------------------------------------------------------------------------------------

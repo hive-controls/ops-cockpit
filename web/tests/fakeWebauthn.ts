@@ -43,16 +43,25 @@ export interface FakeWebauthn {
   failNextGet(name: string): void;
   /** The next create gives this public key (null: none) and algorithm. */
   nextKey(spki: ArrayBuffer | null, alg: number): void;
+  /** The next get waits (the prompt stays open) until the returned function is called. */
+  holdNextGet(): () => void;
 }
 
 export function installFakeWebauthn(): FakeWebauthn {
   let failGet: string | null = null;
+  let hold: Promise<void> | null = null;
+
   let key: { spki: ArrayBuffer | null; alg: number } = { spki: bytes(0x30, 0x59, 1, 2, 3), alg: -7 };
   const get = vi.fn(async () => {
     if (failGet) {
       const n = failGet;
       failGet = null;
       throw new DOMException("refused", n);
+    }
+    if (hold) {
+      const h = hold;
+      hold = null;
+      await h;
     }
     return new FakePublicKeyCredential(bytes(9, 9, 9), new FakeAssertionResponse(bytes(1, 2, 3), bytes(4, 5, 6), bytes(7, 8), null));
   });
@@ -70,30 +79,10 @@ export function installFakeWebauthn(): FakeWebauthn {
     nextKey: (spki, alg) => {
       key = { spki, alg };
     },
-  };
-}
-
-/** IntersectionObserver for jsdom: an element counts as on screen once the test says so. */
-export function installFakeIntersection() {
-  const observers: { cb: IntersectionObserverCallback; els: Element[] }[] = [];
-  class FakeIO {
-    constructor(private cb: IntersectionObserverCallback) {
-      observers.push({ cb, els: [] });
-    }
-    observe(el: Element) {
-      observers.find((o) => o.cb === this.cb)!.els.push(el);
-    }
-    disconnect() {}
-    unobserve() {}
-    takeRecords() {
-      return [];
-    }
-  }
-  vi.stubGlobal("IntersectionObserver", FakeIO);
-  return {
-    /** Every observed element is now on screen. */
-    showAll() {
-      for (const o of observers) o.cb(o.els.map((target) => ({ target, isIntersecting: true }) as unknown as IntersectionObserverEntry), {} as IntersectionObserver);
+    holdNextGet: () => {
+      let release = () => {};
+      hold = new Promise<void>((r) => (release = r));
+      return release;
     },
   };
 }
