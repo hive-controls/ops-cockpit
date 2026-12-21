@@ -70,11 +70,11 @@ func wiredWith(t *testing.T, approvals bool) (call func(method, path, bearer, bo
 	}, read, admin
 }
 
-// TestMetaReportsContract19AndWhatIsServed: the server speaks contract 1.9 and
+// TestMetaReportsContract110AndWhatIsServed: the server speaks contract 1.10 and
 // advertises exactly what it serves. By default that is what a 1.8 server
 // offered (approvals are off, so an upgrade changes nothing a server offers);
 // with the approvals setting on, "approvals" is added and nothing else.
-func TestMetaReportsContract19AndWhatIsServed(t *testing.T) {
+func TestMetaReportsContract110AndWhatIsServed(t *testing.T) {
 	base := "bus,fleet.nodes,memory,memory.search.fts,rooms,rooms.alias,rooms.all,rooms.discussion,rooms.invites,rooms.owner,stream.typed"
 	for _, c := range []struct {
 		approvals bool
@@ -89,8 +89,8 @@ func TestMetaReportsContract19AndWhatIsServed(t *testing.T) {
 		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &m) != nil {
 			t.Fatalf("%d %s", w.Code, w.Body.String())
 		}
-		if m.ContractVersion != "1.9" || cockpitapi.ContractVersion != "1.9" {
-			t.Fatalf("contract %q (module %q), want 1.9", m.ContractVersion, cockpitapi.ContractVersion)
+		if m.ContractVersion != "1.10" || cockpitapi.ContractVersion != "1.10" {
+			t.Fatalf("contract %q (module %q), want 1.10", m.ContractVersion, cockpitapi.ContractVersion)
 		}
 		if got := strings.Join(m.Capabilities, ","); got != c.want {
 			t.Fatalf("approvals %v: capabilities %q, want %q", c.approvals, got, c.want)

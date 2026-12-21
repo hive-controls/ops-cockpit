@@ -140,10 +140,16 @@ type env struct {
 // holding tokens.
 func newEnv(t *testing.T) *env {
 	t.Helper()
+	return newEnvAt(t, t.TempDir())
+}
+
+// newEnvAt is newEnv over the database in dir, made if it is not there.
+func newEnvAt(t *testing.T, dir string) *env {
+	t.Helper()
 	e := &env{t: t, clock: &clock{now: time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)}, wakes: &wakes{},
 		hold: &holders{ids: map[string]bool{"m1": true, "m2": true}}, logs: &bytes.Buffer{}}
 	f := newFeature(true, e.clock.Now)
-	e.db = storetest.Open(t, t.TempDir(), store.MigrationSet{Owner: f.Name, FS: f.Migrations})
+	e.db = storetest.Open(t, dir, store.MigrationSet{Owner: f.Name, FS: f.Migrations})
 	t.Cleanup(func() { _ = e.db.Close() })
 	log := slog.New(slog.NewTextHandler(&lockedWriter{w: e.logs}, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	rt := httpapi.NewRouter(testVerifier{}, log)
@@ -235,12 +241,14 @@ func (e *env) upload(machine string, ttl time.Duration) cockpitapi.ApprovalUploa
 		CommandDigest: randHex(e.t, 32),
 		CommandText:   "git push --force origin topic-secret-text",
 		CreatedAt:     now.Format(time.RFC3339),
+		CredentialIDs: []string{randB64(e.t, 16), randB64(e.t, 32)},
 		ExpiresAt:     now.Add(ttl).Format(time.RFC3339),
 		Folder:        "folder-secret/sub",
 		Harness:       "claude",
 		MachineID:     machine,
 		RepoName:      "repo-secret",
 		RequestID:     randHex(e.t, 16),
+		RPID:          "rp-secret.example.com",
 		Rules:         []cockpitapi.ApprovalRule{{RuleID: "git-force-push", Words: "force push"}},
 		SessionHint:   "abcd1234",
 	}
