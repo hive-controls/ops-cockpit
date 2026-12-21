@@ -170,6 +170,18 @@ jobs:
         working-directory: web
         run: npm run e2e
 
+      # A failed run keeps what Playwright wrote for its failed tests (the error-context files: the error, the call log,
+      # the page snapshot and the test source; all of it invented test data), so the next intermittent failure leaves
+      # more than the log. No traces: recording them slows the passing run by about a tenth.
+      - name: Keep the failed tests' results
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-test-results
+          path: web/test-results
+          retention-days: 7
+          if-no-files-found: ignore
+
   cross-os-test:
     name: Native (${{ matrix.os }})
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'cross-os')
