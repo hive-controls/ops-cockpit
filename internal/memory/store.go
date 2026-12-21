@@ -95,24 +95,14 @@ func upsert(ctx context.Context, db *store.DB, e row, now time.Time) (res outcom
 func upsertTx(ctx context.Context, tx *sql.Tx, e row, now time.Time) (outcome, error) {
 	var machine, digest string
 	err := tx.QueryRowContext(ctx, "SELECT machine_id, digest FROM memory_entries WHERE id = ?", e.ID).Scan(&machine, &digest)
-	tagsJSON, tagsText := "", ""
-	if len(e.Tags) > 0 {
-		b, merr := json.Marshal(e.Tags)
-		if merr != nil {
-			return "", merr
-		}
-		tagsJSON, tagsText = string(b), strings.Join(e.Tags, " ")
+	tagsJSON, tagsText, terr := tagsColumns(e.Tags)
+	if terr != nil {
+		return "", terr
 	}
 	ms := now.UnixMilli()
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		_, err = tx.ExecContext(ctx, `INSERT INTO memory_entries
-			(id, origin_id, content_hash, digest, repo, summary, narrative, body, top_type, action, kind,
-			 machine_id, machine_label, tags_json, tags_text, created_at, created_ms, received_ms, updated_ms)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			e.ID, e.OriginID, e.ContentHash, e.Digest, e.Repo, e.Summary, e.Narrative, e.Body, e.TopType, e.Action, e.Kind,
-			e.MachineID, e.MachineLabel, tagsJSON, tagsText, e.CreatedAt, e.CreatedMS, ms, ms)
-		if err != nil {
+		if err := insertTx(ctx, tx, e, tagsJSON, tagsText, ms); err != nil {
 			return "", err
 		}
 		return created, nil
@@ -136,6 +126,31 @@ func upsertTx(ctx context.Context, tx *sql.Tx, e row, now time.Time) (outcome, e
 		return "", err
 	}
 	return updated, nil
+}
+
+// insertTx stores e as a new entry received at ms (Unix milliseconds, the
+// server's clock): received_ms and updated_ms are ms, and created_at is e's.
+func insertTx(ctx context.Context, tx *sql.Tx, e row, tagsJSON, tagsText string, ms int64) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO memory_entries
+		(id, origin_id, content_hash, digest, repo, summary, narrative, body, top_type, action, kind,
+		 machine_id, machine_label, tags_json, tags_text, created_at, created_ms, received_ms, updated_ms)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		e.ID, e.OriginID, e.ContentHash, e.Digest, e.Repo, e.Summary, e.Narrative, e.Body, e.TopType, e.Action, e.Kind,
+		e.MachineID, e.MachineLabel, tagsJSON, tagsText, e.CreatedAt, e.CreatedMS, ms, ms)
+	return err
+}
+
+// tagsColumns are the two stored forms of an entry's tags: JSON for reading
+// back, and space-joined text for the full-text index. Both are "" for none.
+func tagsColumns(tags []string) (tagsJSON, tagsText string, err error) {
+	if len(tags) == 0 {
+		return "", "", nil
+	}
+	b, err := json.Marshal(tags)
+	if err != nil {
+		return "", "", err
+	}
+	return string(b), strings.Join(tags, " "), nil
 }
 
 // columns are the selected entry columns, in scanRow's order.

@@ -12,6 +12,7 @@ ops-cockpit token      issue, list and revoke per-machine tokens
 ops-cockpit nodes      forget a machine's stored inventory
 ops-cockpit backup     write a consistent copy of the database while the server runs
 ops-cockpit prune      count old data by the retention ages; remove it with --yes
+ops-cockpit import     check an export file of memory or bus rows; write it with --apply ("Import" below)
 ops-cockpit version    print the version and the wire-contract version
 ```
 
@@ -161,6 +162,50 @@ Machines push curated memory entries; any machine, or a signed-in browser, searc
 - **Read** (`GET /v1/memory/{id}`): the exact id.
 - **Bounds**, counted on decoded text: body 128 KiB, narrative 16 KiB, summary 4 KiB, 32 tags of 128 B (the contract's `limits.go`); over a bound is `413`. A search hit whose narrative or body was shortened carries `"truncated": true`; the whole entry is at `GET /v1/memory/{id}`. The machine label shown is the one from the machine's latest inventory push; a label a pusher sends is stored and not served.
 - **Retention:** off by default, and then entries are never deleted, so the database, its full-text index (about as large as the entries) and its backups grow with every distinct entry and every edited re-push. With `--retain-memory-days N` an entry is deleted N days after the server last stored a change to it; an identical re-push is no change (`internal/memory/retention.go`). Measured on a Windows workstation: 10,000 entries about 19 MiB; 100,000 entries about 182 MiB, with a search p50 of 53 ms and p95 of 157 ms.
+
+## Import
+
+`ops-cockpit import <file> [--data-dir <dir>] [--apply | --verify]` reads an export file of memory entries or bus messages into the database: for moving data from another system into the Cockpit once. The file format below is this server's own; the program that writes it reads the other system and is not part of this repository. Rooms, nodes, machine tokens and approvals are not imported.
+
+- **Before you start.** Run `ops-cockpit backup` first. The database must exist (start the server on the data directory once). The command may run while the server runs, as the same OS user and with the same data directory.
+- **Without `--apply`** nothing is written: the command reads the whole file, checks every row as the real write would (each batch is written and rolled back) and prints how many rows an import would insert, how many are stored already with the same content (unchanged) and how many it would reject, by reason. **`--apply`** writes. **`--verify`** writes nothing and compares every row of the file with the database, field by field.
+- **Output** is line numbers, counts and reasons, never the content of a row. Exit status: `0` every row was inserted or unchanged (with `--verify`: every row matches), `1` a row was rejected, the file was refused, a row differs or is missing, or the import stopped; `2` usage.
+
+### The file
+
+JSON Lines in UTF-8, one kind of row per file. Line 1 is the header, with exactly these fields:
+
+- `format`: `"ops-cockpit-import"`; `version`: `1`; `kind`: `"memory"` or `"bus"`;
+- `count`: the number of row lines after line 1;
+- `sha256`: the SHA-256 of every byte after the newline that ends line 1, in lowercase hex.
+
+Each following line is one row: one JSON object. Every row line ends with a newline (the last one may leave it out). A key is spelled exactly as below and given at most once; a field left out is empty.
+
+- **A memory row** has the fields of the contract's memory push entry (`cockpitapi.MemoryPushEntry`): `id`, `machine_id`, `origin_id`, `content_hash`, `summary`, `narrative`, `body`, `repo`, `top_type`, `subtype`, `action`, `tags`, `created_at`, `machine_label`, `scope`, `runtime`, `thread_id`.
+- **A bus row** has the fields of a bus message (`cockpitapi.BusEnvelope`): `id`, `machine_id`, `from_project`, `to_project`, `from_session`, `from_agent`, `to_agent`, `kind`, `subject`, `body`, `created_at`, `status`, and the life-cycle fields `read_at`, `claimed_by`, `claimed_at`, `lease_until`, `completed_at`, `attempts`, `last_error`, which are accepted and not imported.
+
+An example with two memory rows (invented):
+
+```jsonl
+{"format":"ops-cockpit-import","version":1,"kind":"memory","count":2,"sha256":"c6f2f5b57ef971e957bd62dff800d5a32ba8868ee2f3172d3ed96e1e1c43c131"}
+{"id":"imp:example-0001","machine_id":"build-01","summary":"Use the staging bucket for test uploads","body":"Uploads from tests go to the staging bucket.","repo":"example-repo","subtype":"decision","tags":["uploads"],"created_at":"2025-06-01T09:30:00Z"}
+{"id":"imp:example-0002","machine_id":"build-01","summary":"Pin the formatter version","narrative":"Two versions formatted the same file differently.","subtype":"lesson","created_at":"2025-06-02T14:00:00Z"}
+```
+
+### Refused and rejected
+
+- **The whole file is refused**, and nothing is written, when line 1 is not a header of this format and version, the kind is neither `memory` nor `bus`, the count or the checksum is wrong, a line is not exactly one JSON object, a row has a field the format does not have (or one twice), or a field has the wrong JSON type.
+- **One row is rejected**, counted by reason while the other rows go on, when it breaks a rule a push or a send is held to: the contract's limits (a row over one is never shortened to fit), the id rule, no NUL, a memory entry with some content, a bus message with a subject and an RFC 3339 `created_at`. Besides those: `machine_id` must be a valid machine id (no token decides it); a bus row's `status` must be `unread` or `in_progress` (a finished message is not imported); an id may appear once in a file; and a row whose id is stored with other content is a conflict.
+
+### What is stored
+
+- **An import never changes a stored row.** A row whose id is stored with the same content is unchanged, with other content it is rejected as a conflict, so a second run of the same file inserts nothing and changes nothing.
+- **Memory** is stored as a push stores it, owned by the row's `machine_id`, with the server's digest and in the search index.
+- **A bus message** arrives `unread`, not claimed and not read, whatever its row said.
+- **Times.** The row's `created_at` is kept. The server's own time of the row (a memory entry's last change, a message's arrival) is the time of the import, so **retention counts an imported row from the day it was imported, not from its `created_at`**. The retention clock guard reads only those server times, so an old or a future `created_at` does not make a pass skip.
+- **No wake events.** No machine is woken for an imported row; it sees it the next time it reads its inbox or searches.
+- **Batches.** Rows are written in batches of at most 500 rows (and at most 2 MiB of row text), one transaction each. A batch holds the database's write lock, and a running server's writes wait for it, so the batches are sized by time: the first has 50 rows, each next one as many as took about a quarter of a second in the last, and the command pauses 150 ms after each so a waiting server write goes first. On a slow host the batches are smaller and the import takes longer. If the command stops in the middle, every batch it wrote is whole: run the same command again to finish (the rows stored already count as unchanged).
+- **`--verify`** compares a memory row with every stored field of its entry, and a bus row with the fields the import stored from it (the sender's, not the life cycle, which may have moved on since). A row the import rejects never verifies.
 
 ## Rooms
 

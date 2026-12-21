@@ -128,6 +128,13 @@ type field struct {
 // validate checks a pushed entry and builds the row to store (without its
 // machine_id). A non-zero status is the refusal.
 func (h *handler) validate(pe cockpitapi.MemoryPushEntry) (e row, status int, msg string) {
+	return validateEntry(pe, h.now)
+}
+
+// validateEntry is validate for any writer of entries (the push route and
+// Import): now is the time of receipt, read only when created_at does not
+// parse. msg names the rule and never the entry's content.
+func validateEntry(pe cockpitapi.MemoryPushEntry, now func() time.Time) (e row, status int, msg string) {
 	if !validEntryID(pe.ID) {
 		if pe.ID == searchID {
 			return e, http.StatusBadRequest, `the id "search" is reserved: GET /v1/memory/search is the search route`
@@ -168,7 +175,7 @@ func (h *handler) validate(pe cockpitapi.MemoryPushEntry) (e row, status int, ms
 	if strings.TrimSpace(pe.Summary) == "" && strings.TrimSpace(pe.Narrative) == "" && strings.TrimSpace(pe.Body) == "" {
 		return e, http.StatusBadRequest, "the entry has no content: summary, narrative and body are all empty"
 	}
-	createdAt, createdMS := h.created(pe.CreatedAt)
+	createdAt, createdMS := createdTime(pe.CreatedAt, now)
 	return row{CreatedRaw: strings.TrimSpace(pe.CreatedAt),
 		ID: pe.ID, OriginID: pe.OriginID, ContentHash: pe.ContentHash, Repo: strings.TrimSpace(pe.Repo),
 		Summary: pe.Summary, Narrative: pe.Narrative, Body: pe.Body,
@@ -180,11 +187,11 @@ func (h *handler) validate(pe cockpitapi.MemoryPushEntry) (e row, status int, ms
 // timestampLayouts are the kit's (internal/store parseTimestamp).
 var timestampLayouts = []string{time.RFC3339Nano, time.RFC3339, "2006-01-02 15:04:05", "2006-01-02T15:04:05"}
 
-// created returns the stored created_at text and its millisecond value. A
+// createdTime returns the stored created_at text and its millisecond value. A
 // parsable pushed time is kept as sent; a missing or unparsable one becomes
 // the time of receipt, so every entry has a time to rank by. An entry from
 // the future ranks as new, never newer (see the search score's age clamp).
-func (h *handler) created(raw string) (string, int64) {
+func createdTime(raw string, now func() time.Time) (string, int64) {
 	s := strings.TrimSpace(raw)
 	if s != "" && utf8.ValidString(s) {
 		for _, layout := range timestampLayouts {
@@ -193,6 +200,6 @@ func (h *handler) created(raw string) (string, int64) {
 			}
 		}
 	}
-	now := h.now().UTC()
-	return now.Format(time.RFC3339Nano), now.UnixMilli()
+	t := now().UTC()
+	return t.Format(time.RFC3339Nano), t.UnixMilli()
 }

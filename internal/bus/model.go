@@ -127,12 +127,22 @@ type sendItem struct {
 // lease_until, completed_at, attempts, last_error): whatever a sender puts
 // there is ignored, so a message cannot arrive already claimed or done.
 func checkEnvelope(i int, e cockpitapi.BusEnvelope, machineID string, now time.Time) (sendItem, *refusal) {
-	at := fmt.Sprintf("messages[%d]", i)
+	it, ref := checkMessage(e, machineID, now)
+	if ref != nil {
+		return sendItem{}, withIndex(ref, i)
+	}
+	return it, nil
+}
+
+// checkMessage is checkEnvelope for any writer of messages (a send and
+// Import): its refusal names the rule, never the message's content, and no
+// index.
+func checkMessage(e cockpitapi.BusEnvelope, machineID string, now time.Time) (sendItem, *refusal) {
 	if !validIdent(e.ID, maxIDBytes) {
-		return sendItem{}, bad("%s: id is required and must match the identifier rule (1 to %d of A-Z a-z 0-9 . _ : @ + ~ -)", at, maxIDBytes)
+		return sendItem{}, bad("id is required and must match the identifier rule (1 to %d of A-Z a-z 0-9 . _ : @ + ~ -)", maxIDBytes)
 	}
 	if !validIdent(e.ToProject, cockpitapi.BusMaxProjectBytes) {
-		return sendItem{}, bad("%s: to_project is required and must match the identifier rule", at)
+		return sendItem{}, bad("to_project is required and must match the identifier rule")
 	}
 	for _, f := range []struct {
 		name, value string
@@ -143,24 +153,24 @@ func checkEnvelope(i int, e cockpitapi.BusEnvelope, machineID string, now time.T
 		{"from_agent", e.FromAgent, cockpitapi.BusMaxAgentBytes},
 	} {
 		if f.value != "" && !validIdent(f.value, f.max) {
-			return sendItem{}, bad("%s: %s must match the identifier rule", at, f.name)
+			return sendItem{}, bad("%s must match the identifier rule", f.name)
 		}
 	}
 	if len(e.FromSession) > cockpitapi.BusMaxFromSessionBytes || !plainText(e.FromSession) {
-		return sendItem{}, bad("%s: from_session must be plain text of at most %d bytes", at, cockpitapi.BusMaxFromSessionBytes)
+		return sendItem{}, bad("from_session must be plain text of at most %d bytes", cockpitapi.BusMaxFromSessionBytes)
 	}
 	kind := e.Kind
 	if kind == "" {
 		kind = "note"
 	}
 	if len(kind) > cockpitapi.BusMaxKindBytes || !plainText(kind) {
-		return sendItem{}, bad("%s: kind must be plain text of at most %d bytes", at, cockpitapi.BusMaxKindBytes)
+		return sendItem{}, bad("kind must be plain text of at most %d bytes", cockpitapi.BusMaxKindBytes)
 	}
 	if strings.TrimSpace(e.Subject) == "" || len(e.Subject) > cockpitapi.BusMaxSubjectBytes || !freeText(e.Subject) {
-		return sendItem{}, bad("%s: subject is required, at most %d bytes", at, cockpitapi.BusMaxSubjectBytes)
+		return sendItem{}, bad("subject is required, at most %d bytes", cockpitapi.BusMaxSubjectBytes)
 	}
 	if len(e.Body) > cockpitapi.BusMaxBodyBytes || !freeText(e.Body) {
-		return sendItem{}, refuse(http.StatusRequestEntityTooLarge, fmt.Sprintf("%s: body is over %d bytes or not text", at, cockpitapi.BusMaxBodyBytes),
+		return sendItem{}, refuse(http.StatusRequestEntityTooLarge, fmt.Sprintf("body is over %d bytes or not text", cockpitapi.BusMaxBodyBytes),
 			"send a shorter body; a message is a pointer, not a file transfer")
 	}
 	item := sendItem{msg: message{
@@ -174,7 +184,7 @@ func checkEnvelope(i int, e cockpitapi.BusEnvelope, machineID string, now time.T
 	}
 	t, ok := parseTime(e.CreatedAt)
 	if !ok {
-		return sendItem{}, bad("%s: created_at must be an RFC 3339 time", at)
+		return sendItem{}, bad("created_at must be an RFC 3339 time")
 	}
 
 	item.msg.CreatedAt, item.hasCreated = stamp(t), true
