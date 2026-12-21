@@ -366,7 +366,9 @@
   .popover--left { left: 0; right: auto; }
   .btn--small { min-height: var(--target-min); font-size: 0.8125rem; padding-inline: var(--space-2); }
   .btn--danger { border-color: var(--state-danger); color: var(--state-danger); }
-  .btn--primary:disabled { background: var(--surface-subtle); border-color: var(--border-control); color: var(--text-secondary); font-weight: 400; }
+  /* Disabled changes colours only, never the font or the box: a button that grew when it armed would wrap its row, and
+     the approvals gate (approvals/gate.ts) would take that for a move and disarm it again, once a second for ever. */
+  .btn--primary:disabled { background: var(--surface-subtle); border-color: var(--border-control); color: var(--text-secondary); }
   .btn--glyph { padding-inline: var(--space-2); min-width: var(--target-min); }
   .btn--danger:hover:not(:disabled) { background: var(--surface-subtle); }
   .briefing { border: 1px solid var(--border-control); border-radius: var(--radius-control); background: var(--surface-elevated); padding: 0 var(--space-3); min-width: 0; }

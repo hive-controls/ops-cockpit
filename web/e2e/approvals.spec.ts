@@ -27,6 +27,11 @@ const PORT = 13;
 test.describe.configure({ mode: "serial" });
 
 const OUT = process.env.COCKPIT_E2E_APPROVALS_OUT;
+// COCKPIT_E2E_CPU_THROTTLE=<rate>, when set, slows Chromium's CPU by that factor in every test here (a local stress run).
+const THROTTLE = Number(process.env.COCKPIT_E2E_CPU_THROTTLE ?? 0);
+test.beforeEach(async ({ page, browserName }) => {
+  if (THROTTLE > 1 && browserName === "chromium") await (await page.context().newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: THROTTLE });
+});
 const save = (name: string, value: unknown) => {
   if (!OUT) return;
   mkdirSync(join(OUT, "approvals-S5-fixtures"), { recursive: true });
@@ -600,6 +605,42 @@ async function expectApprovable(card: Locator, message?: string) {
   }
 }
 
+/** Scrolls the page so the command's end is in the middle of the free band between the sticky header and the bottom nav. */
+const endInBand = (page: Page) =>
+  page.evaluate(() => {
+    const head = document.querySelector(".shell__header")!.getBoundingClientRect();
+    const nav = document.querySelector(".shell__nav")!.getBoundingClientRect();
+    const e = document.querySelector(".cmd__end")!.getBoundingClientRect();
+    window.scrollBy({ top: e.top + e.height / 2 - (head.bottom + nav.top) / 2, behavior: "instant" });
+    return { head: head.height, free: nav.top - head.bottom };
+  });
+
+/** Watches an armed card for `ms`, every frame: frames whose gate is not settled, the buttons' places in the page, the countdown's values. */
+const watchArmed = (card: Locator, ms: number) =>
+  card.evaluate(
+    (el, span) =>
+      new Promise<{ frames: number; unsettled: string[]; places: string[]; ticks: string[] }>((done) => {
+        const row = el.querySelector(".approval__actions")!;
+        const unsettled: string[] = [];
+        const places = new Set<string>();
+        const ticks = new Set<string>();
+        let frames = 0;
+        const until = performance.now() + span;
+        const frame = () => {
+          frames++;
+          const g = row.getAttribute("data-gate") ?? "";
+          if (!g.includes(" settled=true") && unsettled.length < 10) unsettled.push(`frame ${frames}: ${g}`);
+          const r = row.getBoundingClientRect();
+          places.add([r.left + scrollX, r.top + scrollY, r.width, r.height].map((n) => Math.round(n * 100) / 100).join(","));
+          ticks.add(el.querySelector(".countdown")?.textContent ?? "");
+          if (performance.now() < until) requestAnimationFrame(frame);
+          else done({ frames, unsettled, places: [...places], ticks: [...ticks] });
+        };
+        requestAnimationFrame(frame);
+      }),
+    ms,
+  );
+
 /** The button under a point, and the card it belongs to. */
 const underPoint = (page: Page, x: number, y: number) =>
   page.evaluate(([px, py]) => {
@@ -735,13 +776,7 @@ test("at 320, 360 and 390 px with the root font at 100, 150 and 200 %, in light 
         await page.waitForTimeout(1200);
         await expect(approve, `${label}: Approve with the end under the nav`).toBeDisabled();
         // In the middle of the free band between the sticky header and the bottom nav: seen, and armed a second later.
-        const band = await page.evaluate(() => {
-          const head = document.querySelector(".shell__header")!.getBoundingClientRect();
-          const nav = document.querySelector(".shell__nav")!.getBoundingClientRect();
-          const e = document.querySelector(".cmd__end")!.getBoundingClientRect();
-          window.scrollBy({ top: e.top + e.height / 2 - (head.bottom + nav.top) / 2, behavior: "instant" });
-          return { head: head.height, free: nav.top - head.bottom };
-        });
+        const band = await endInBand(page);
         console.log(`band ${label}: header ${Math.round(band.head)} px, free ${Math.round(band.free)} px of 700`);
         await expectApprovable(card, `${label}: Approve once the end was seen`);
         if (width === 320 && pct === 200 && kind === "with spaces") await shot(page, "pending-end-font200");
@@ -749,6 +784,59 @@ test("at 320, 360 and 390 px with the root font at 100, 150 and 200 %, in light 
     }
     expect((await call(real.human, "POST", `/v1/approvals/${body.request_id}/deny`, {})).status).toBe(200);
   }
+});
+
+test("at 320, 360 and 390 px with the root font at 100, 150 and 200 %, an armed card stays armed for five seconds of its countdown: nothing the page updates by itself moves its buttons", async ({ page, context }) => {
+  test.setTimeout(300_000);
+  await credentialsDouble(context);
+  await clearPending();
+  const body = await upload({ machineId: "Tick-M" });
+  for (const width of [320, 360, 390]) {
+    for (const pct of [100, 150, 200]) {
+      const label = `${width} px, font ${pct} %`;
+      await page.setViewportSize({ width, height: 700 });
+      await signedIn(page, "/approvals");
+      await page.evaluate((p) => void (document.documentElement.style.fontSize = `${p}%`), pct);
+      const card = page.getByRole("article", { name: "Request from Tick-M" });
+      await expect(card).toBeVisible();
+      await endInBand(page);
+      await expectApprovable(card, `${label}: armed`);
+      const run = await watchArmed(card, 5000);
+      console.log(`steady ${label}: ${run.frames} frames, ${run.ticks.length} countdown values, ${run.places.length} place(s)`);
+      expect(run.ticks.length, `${label}: the countdown ticked`).toBeGreaterThanOrEqual(4);
+      expect(run.unsettled, `${label}: frames with the buttons not settled\n${run.unsettled.length ? await gateReport(card) : ""}`).toEqual([]);
+      expect(run.places, `${label}: the buttons' place in the page`).toHaveLength(1);
+    }
+  }
+  expect((await call(real.human, "POST", `/v1/approvals/${body.request_id}/deny`, {})).status).toBe(200);
+});
+
+test("arming the buttons does not change their size: with the row only as wide as the disabled buttons need, Approve arms and stays armed", async ({ page, context }) => {
+  await credentialsDouble(context);
+  await clearPending();
+  const body = await upload({ machineId: "Tight-M" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signedIn(page, "/approvals");
+  const card = page.getByRole("article", { name: "Request from Tight-M" });
+  await expect(card.getByRole("button", { name: "Approve with passkey" })).toBeDisabled();
+  // The row made exactly as wide as its disabled buttons and the gaps between them (through the CSSOM, which the CSP allows):
+  // any growth of a button when it arms wraps the row, which the gate takes for a move.
+  const tight = await card.evaluate((el) => {
+    const row = el.querySelector<HTMLElement>(".approval__actions")!;
+    const buttons = [...row.querySelectorAll("button")];
+    const gap = parseFloat(getComputedStyle(row).columnGap) || 0;
+    const need = buttons.reduce((w, b) => w + b.getBoundingClientRect().width, 0) + gap * (buttons.length - 1);
+    row.style.width = `${Math.ceil(need * 100) / 100 + 0.25}px`;
+    return { need, height: row.getBoundingClientRect().height, button: buttons[0]!.getBoundingClientRect().height };
+  });
+  expect(tight.height, "the disabled buttons on one line").toBe(tight.button);
+  await card.locator(".cmd__end").scrollIntoViewIfNeeded();
+  await endInBand(page);
+  await expectApprovable(card, "Approve in a row only as wide as the disabled buttons");
+  const run = await watchArmed(card, 2000);
+  expect(run.unsettled, `frames with the buttons not settled\n${run.unsettled.length ? await gateReport(card) : ""}`).toEqual([]);
+  expect(run.places, "the buttons' place in the page").toHaveLength(1);
+  expect((await call(real.human, "POST", `/v1/approvals/${body.request_id}/deny`, {})).status).toBe(200);
 });
 
 test("on a right-to-left page the command, the approval code and the machine id are drawn left to right and are not translated", async ({ page, context }) => {
