@@ -576,7 +576,8 @@ async function gateReport(card: Locator): Promise<string> {
             head: head ? [f(head.top), f(head.height)] : null,
             nav: nav ? [f(nav.top), f(nav.height)] : null,
             banners: [...document.querySelectorAll(".banner__text")].map((b) => b.textContent),
-            live: document.querySelector(".live-indicator")?.textContent ?? null,
+            live: document.querySelector(".live-indicator .live-word__now")?.textContent ?? null,
+            fit: document.querySelector(".shell")?.getAttribute("data-fit") ?? null,
             countdown: (() => {
               const p = el.querySelector(".countdown");
               const b = r(p);
@@ -605,14 +606,19 @@ async function expectApprovable(card: Locator, message?: string) {
   }
 }
 
-/** Scrolls the page so the command's end is in the middle of the free band between the sticky header and the bottom nav. */
+/** Scrolls the page so the command's end is in the middle of the free band between the shell's stuck bars: the header
+ * and the bottom nav when they stick, the screen's edges when the shell is tight and they scroll with the page. */
 const endInBand = (page: Page) =>
   page.evaluate(() => {
-    const head = document.querySelector(".shell__header")!.getBoundingClientRect();
-    const nav = document.querySelector(".shell__nav")!.getBoundingClientRect();
+    const header = document.querySelector(".shell__header")!;
+    const navEl = document.querySelector(".shell__nav")!;
+    const head = header.getBoundingClientRect();
+    const nav = navEl.getBoundingClientRect();
+    const top = getComputedStyle(header).position === "sticky" ? head.bottom : 0;
+    const bottom = getComputedStyle(navEl).position === "sticky" ? nav.top : document.documentElement.clientHeight;
     const e = document.querySelector(".cmd__end")!.getBoundingClientRect();
-    window.scrollBy({ top: e.top + e.height / 2 - (head.bottom + nav.top) / 2, behavior: "instant" });
-    return { head: head.height, free: nav.top - head.bottom };
+    window.scrollBy({ top: e.top + e.height / 2 - (top + bottom) / 2, behavior: "instant" });
+    return { head: head.height, free: bottom - top, fit: document.querySelector(".shell")?.getAttribute("data-fit") ?? "" };
   });
 
 /** Watches an armed card for `ms`, every frame: frames whose gate is not settled, the buttons' places in the page, the countdown's values. */
@@ -777,7 +783,7 @@ test("at 320, 360 and 390 px with the root font at 100, 150 and 200 %, in light 
         await expect(approve, `${label}: Approve with the end under the nav`).toBeDisabled();
         // In the middle of the free band between the sticky header and the bottom nav: seen, and armed a second later.
         const band = await endInBand(page);
-        console.log(`band ${label}: header ${Math.round(band.head)} px, free ${Math.round(band.free)} px of 700`);
+        console.log(`band ${label}: shell ${band.fit}, header ${Math.round(band.head)} px, free ${Math.round(band.free)} px of 700`);
         await expectApprovable(card, `${label}: Approve once the end was seen`);
         if (width === 320 && pct === 200 && kind === "with spaces") await shot(page, "pending-end-font200");
       }
@@ -837,6 +843,107 @@ test("arming the buttons does not change their size: with the row only as wide a
   expect(run.unsettled, `frames with the buttons not settled\n${run.unsettled.length ? await gateReport(card) : ""}`).toEqual([]);
   expect(run.places, "the buttons' place in the page").toHaveLength(1);
   expect((await call(real.human, "POST", `/v1/approvals/${body.request_id}/deny`, {})).status).toBe(200);
+});
+
+test("with the shell tight at 320 px / 200 % (the header scrolls away, the nav shows glyphs only), Approve arms once the end was seen, and measuring the fit again does not move the armed buttons (the height to and fro within and across the threshold); a header that really grows moves them, and the gate disarms until they settle", async ({ page, context }) => {
+  test.setTimeout(120_000);
+  await credentialsDouble(context);
+  await clearPending();
+  const body = await upload({ machineId: "Fit-M" });
+  await page.setViewportSize({ width: 320, height: 700 });
+  await signedIn(page, "/approvals");
+  await page.evaluate(() => void (document.documentElement.style.fontSize = "200%"));
+  const card = page.getByRole("article", { name: "Request from Fit-M" });
+  await expect(card).toBeVisible();
+  const shell = page.locator(".shell");
+  await expect(shell).toHaveAttribute("data-fit", "tight");
+  expect(await page.locator(".shell__header").evaluate((e) => getComputedStyle(e).position), "the header scrolls with the page").toBe("static");
+  const labels = await page.locator(".shell__nav .nav__label").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().width));
+  expect(labels.length, "the nav's labels").toBeGreaterThan(0);
+  expect(labels.every((w) => w <= 1), `the nav shows glyphs only: label widths ${labels.join(", ")}`).toBe(true);
+  const approve = card.getByRole("button", { name: "Approve with passkey" });
+  await expect(approve, "Approve before the end was seen").toBeDisabled();
+  await endInBand(page);
+  await expectApprovable(card, "Approve with the shell tight");
+  const fits: string[] = [];
+  const [run] = await Promise.all([
+    watchArmed(card, 3500),
+    (async () => {
+      // Within the hysteresis the fit stays; at 1,600 px it is roomy (the header sticks again), and back at 700 tight.
+      for (const height of [690, 710, 700, 1600, 700]) {
+        await page.setViewportSize({ width: 320, height });
+        await page.waitForTimeout(500);
+        fits.push(`${height}: ${await shell.getAttribute("data-fit")}`);
+      }
+    })(),
+  ]);
+  console.log(`tight shell, re-measured: ${fits.join("; ")}; ${run.frames} frames, ${run.places.length} place(s)`);
+  expect(fits).toEqual(["690: tight", "710: tight", "700: tight", "1600: roomy", "700: tight"]);
+  expect(run.unsettled, `frames with the buttons not settled\n${run.unsettled.length ? await gateReport(card) : ""}`).toEqual([]);
+  expect(run.places, "the buttons' place in the page").toHaveLength(1);
+  // The live word cannot grow the header (its width is reserved: shell-fit.spec.ts). A header that does grow (40 px, through
+  // the CSSOM) moves everything below it: the gate disarms, and arms again once the buttons have been still for SETTLE_MS.
+  await page.locator(".shell__header").evaluate((e) => void setTimeout(() => ((e as HTMLElement).style.paddingBottom = "40px"), 500));
+  const grown = await watchArmed(card, 2500);
+  expect(grown.places, "the buttons moved with the header").toHaveLength(2);
+  expect(grown.unsettled.length, "the gate disarmed while they moved").toBeGreaterThan(0);
+  await expectApprovable(card, "Approve again once the buttons settled");
+  await approve.click();
+  await expect(page.getByText("Sent; waiting for Fit-M to check it.")).toBeVisible();
+  expect(await signedChallenges(page)).toEqual([body.challenge]);
+  await clearPending();
+});
+
+// A wide font with tall lines, a stand-in for other fonts (as in shell-fit.spec.ts). On CI one size;
+// COCKPIT_E2E_APPROVALS_WIDE=1 runs every size (slow, a local check).
+const APPROVALS_WIDE = process.env.COCKPIT_E2E_APPROVALS_WIDE === "1";
+test("in a wide font with tall lines, the Approvals view is never wider than the screen, pending or empty, and Approve can be armed and pressed", async ({ page, context }) => {
+  test.setTimeout(APPROVALS_WIDE ? 1_800_000 : 120_000);
+  await credentialsDouble(context);
+  const sizes: [number, number, number][] = [];
+  for (const height of APPROVALS_WIDE ? [700, 560] : [700])
+    for (const width of APPROVALS_WIDE ? [320, 360, 390] : [320]) for (const pct of APPROVALS_WIDE ? [100, 150, 200] : [200]) sizes.push([width, height, pct]);
+  const open = async (width: number, height: number, pct: number) => {
+    await page.setViewportSize({ width, height });
+    await signedIn(page, "/approvals");
+    await page.evaluate((p) => {
+      const de = document.documentElement;
+      de.style.fontSize = `${p}%`;
+      de.style.setProperty("--font-sans", '"Courier New", monospace');
+      de.style.letterSpacing = "0.1em";
+      de.style.lineHeight = "3";
+    }, pct);
+  };
+  const over = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  const command = ("git push --force origin  feature-branch-name " + "x".repeat(60) + " ").repeat(20).slice(0, 1023) + " ";
+  let n = 0;
+  for (const [width, height, pct] of sizes) {
+    const label = `wide font, ${width}×${height}, font ${pct} %`;
+    await clearPending();
+    await open(width, height, pct);
+    await expect(page.getByText("No request is waiting."), `${label}, empty`).toBeVisible();
+    expect.soft(await over(), `${label}, empty: wider than the screen`).toBeLessThanOrEqual(0);
+    const machineId = `Font-${++n}`;
+    const body = await upload({ machineId, command });
+    await open(width, height, pct);
+    const card = page.getByRole("article", { name: `Request from ${machineId}` });
+    await expect(card, `${label}, pending`).toBeVisible();
+    expect.soft(await over(), `${label}, pending: wider than the screen`).toBeLessThanOrEqual(0);
+    const box = await page.evaluate(() => {
+      const b = document.querySelector(".cmd")!.getBoundingClientRect();
+      return { left: b.left, right: b.right, vw: document.documentElement.clientWidth };
+    });
+    expect.soft(box.left >= 0 && box.right <= box.vw, `${label}: the command box inside the screen ${JSON.stringify(box)}`).toBe(true);
+    const approve = card.getByRole("button", { name: "Approve with passkey" });
+    await expect.soft(approve, `${label}: Approve before the end was seen`).toBeDisabled();
+    const band = await endInBand(page);
+    console.log(`${label}: shell ${band.fit}, header ${Math.round(band.head)} px, free ${Math.round(band.free)} px`);
+    await expectApprovable(card, `${label}: Approve once the end was seen`);
+    await approve.click();
+    await expect(page.getByText(`Sent; waiting for ${machineId} to check it.`), `${label}: pressed`).toBeVisible();
+    expect.soft((await signedChallenges(page)).at(-1), `${label}: the request's own challenge signed`).toBe(body.challenge);
+  }
+  await clearPending();
 });
 
 test("on a right-to-left page the command, the approval code and the machine id are drawn left to right and are not translated", async ({ page, context }) => {
