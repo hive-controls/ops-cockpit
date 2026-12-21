@@ -331,7 +331,7 @@ test("time-derived state: a queued t3 turn becomes `daemon not answering` with n
     if (r.method() === "GET" && new URL(r.url()).pathname.startsWith(`/v1/rooms/${room}`)) gets.push(new URL(r.url()).pathname);
   });
   await open(page, `/rooms/${room}`);
-  await expect(page.locator(".live-indicator")).toContainText("Live");
+  await expect(page.locator(".live-indicator .live-word__now")).toHaveText("Live");
   await expect(seatRow(page, "ranger")).toContainText("Waking");
   await expect(seatRow(page, "ranger")).not.toContainText("Daemon not answering");
   const before = gets.length;

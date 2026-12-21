@@ -84,7 +84,7 @@ test("a person creates a room, adds a seat, sends a mention, sees the turn, and 
 
   // The seat answers over HTTP; the page was not reloaded and shows it, and the seat is idle again. The page is following
   // the server's own event stream (its indicator says Live), so the reply comes by a `rooms` wake, not by a timer.
-  await expect(page.locator(".live-indicator")).toContainText("Live");
+  await expect(page.locator(".live-indicator .live-word__now")).toHaveText("Live");
   await seatSays("release-check", "scout", "Read them. Section two has a wrong date.");
   await expect(page.locator("article.msg", { hasText: "Section two has a wrong date." })).toBeVisible({ timeout: 15_000 });
   await expect(seat).toContainText("Idle", { timeout: 15_000 });

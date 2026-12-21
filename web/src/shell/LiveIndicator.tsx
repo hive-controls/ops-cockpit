@@ -18,6 +18,13 @@ export function shortWord(s: LiveSnapshot): string {
   return s.state === "paused" ? "Paused" : stateWord(s);
 }
 
+/**
+ * The chip's word for each state, kept beside the shown word as unseen spares, so the chip is as wide as the widest and
+ * the header's rows never depend on which one it shows. A state added to LiveState without a word here does not compile;
+ * the shown word is always shortWord's, whatever this list says (a unit test holds the two equal).
+ */
+export const SHORT_WORDS: Record<LiveSnapshot["state"], string> = { live: "Live", connecting: "Connecting", offline: "Offline", paused: "Paused" };
+
 /** Header indicator: glyph and word, with a popover of detail and Reconnect now. */
 export function LiveIndicator() {
   const live = useLive();
@@ -30,11 +37,21 @@ export function LiveIndicator() {
   const tone = s.state === "live" ? "live" : s.state === "connecting" ? "armed" : s.state === "paused" ? "inert" : "danger";
   const glyph = s.state === "live" ? "live" : s.state === "connecting" ? "connecting" : s.state === "paused" ? "paused" : "offline";
   const active = qc.getQueryCache().findAll({ type: "active" });
+  const word = shortWord(s);
   return (
     <div className="popover-host">
       <button type="button" className="btn btn--quiet live-indicator" aria-expanded={open} aria-controls="live-popover" onClick={() => setOpen((o) => !o)}>
         <Chip tone={tone} glyph={glyph}>
-          {shortWord(s)}
+          <span className="live-word">
+            <span className="live-word__now">{word}</span>
+            {Object.values(SHORT_WORDS)
+              .filter((w) => w !== word)
+              .map((w) => (
+                <span key={w} className="live-word__spare" aria-hidden="true">
+                  {w}
+                </span>
+              ))}
+          </span>
         </Chip>
         <span className="visually-hidden"> — details</span>
       </button>

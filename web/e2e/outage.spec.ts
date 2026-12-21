@@ -86,9 +86,9 @@ test("the app survives an outage longer than the slow timer and resumes by itsel
   await page.clock.install(); // the page's timers are Playwright's from here: time is moved by hand below
   await page.goto("/fleet");
   const row = page.getByRole("link", { name: "outage-host" });
-  const indicator = page.locator(".live-indicator");
+  const indicator = page.locator(".live-indicator .live-word__now"); // the word shown, not the spares that reserve its width
   await expect(row).toBeVisible();
-  await expect(indicator).toContainText("Live");
+  await expect(indicator).toHaveText("Live");
 
   // The server stops. The stream fails, the probe cannot reach it: Offline, rows kept.
   await stop();
@@ -113,7 +113,7 @@ test("the app survives an outage longer than the slow timer and resumes by itsel
   await start();
   await expect(async () => {
     await page.clock.runFor(FallbackRefreshMsForTests + 1000);
-    await expect(indicator).toContainText("Live", { timeout: 2000 });
+    await expect(indicator).toHaveText("Live", { timeout: 2000 });
   }).toPass({ timeout: 60_000 });
   await expect(page.getByText(/Offline — the server cannot be reached|Live updates paused/)).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Retry" })).toHaveCount(0);
