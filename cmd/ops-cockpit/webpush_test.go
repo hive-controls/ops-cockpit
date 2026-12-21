@@ -31,9 +31,14 @@ func seedDevices(t *testing.T, dir string, ids ...string) {
 	}
 	defer db.Close()
 	for i, id := range ids {
-		if _, err := db.Unguarded().Exec(`INSERT INTO webpush_subscriptions (id, endpoint, p256dh, auth, key_id, created_at, created_ns)
-			VALUES (?, ?, zeroblob(65), zeroblob(16), 'abcd1234', '2026-12-21T09:00:00Z', ?)`,
-			id, "https://push.example.com/send/secretPathSegment"+id, i); err != nil {
+		// The first device's last send was refused with 403.
+		status, failure := any(nil), any(nil)
+		if i == 0 {
+			status, failure = 403, "auth"
+		}
+		if _, err := db.Unguarded().Exec(`INSERT INTO webpush_subscriptions (id, endpoint, p256dh, auth, key_id, created_at, created_ns,
+			last_status, last_failure) VALUES (?, ?, zeroblob(65), zeroblob(16), 'abcd1234', '2026-12-21T09:00:00Z', ?, ?, ?)`,
+			id, "https://push.example.com/send/secretPathSegment"+id, i, status, failure); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -44,16 +49,17 @@ func TestWebPushListAndForget(t *testing.T) {
 	a, b, c := strings.Repeat("a", 32), strings.Repeat("b", 32), strings.Repeat("c", 32)
 	seedDevices(t, dir, a, b, c)
 	code, out, errOut := webPushCmd(t, "list", "--data-dir", dir)
-	if code != 0 || !strings.Contains(out, "ID") || !strings.Contains(out, a) || !strings.Contains(out, "push.example.com") ||
-		!strings.Contains(out, "present-inert") {
+	if code != 0 || !strings.Contains(out, "LAST_STATUS") || !strings.Contains(out, a) || !strings.Contains(out, "push.example.com") ||
+		!strings.Contains(out, "present-inert") || !strings.Contains(out, "403") || !strings.Contains(out, "auth") {
 		t.Fatalf("list %d %q %q", code, out, errOut)
 	}
 	if strings.Contains(out, "secretPathSegment") || strings.Contains(out, "/send/") {
 		t.Fatalf("list shows the endpoint's path: %s", out)
 	}
 	code, out, _ = webPushCmd(t, "list", "--json", "--data-dir", dir)
-	var list []webpush.Device
-	if code != 0 || json.Unmarshal([]byte(out), &list) != nil || len(list) != 3 || strings.Contains(out, "secretPathSegment") {
+	var list []webpush.Record
+	if code != 0 || json.Unmarshal([]byte(out), &list) != nil || len(list) != 3 || strings.Contains(out, "secretPathSegment") ||
+		list[0].LastStatus != 403 || list[0].LastFailure != "auth" || list[1].LastStatus != 0 {
 		t.Fatalf("list --json %d %q", code, out)
 	}
 	code, out, _ = webPushCmd(t, "forget", a, "--data-dir", dir)

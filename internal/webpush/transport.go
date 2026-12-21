@@ -6,10 +6,12 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -37,10 +39,22 @@ const (
 	// localRefresh is how long the list of the server's own networks is kept
 	// before it is read again.
 	localRefresh = 30 * time.Second
+	// wideV4Bits and wideV6Bits: an interface prefix shorter than these is
+	// worth a warning, since every push to an address in it is refused.
+	wideV4Bits = 8
+	wideV6Bits = 16
 )
 
 // errAddress is wrapped by every refusal of the address rule.
 var errAddress = errors.New("webpush: address refused")
+
+// errOwnNetwork and errOwnUnread are wrapped, with errAddress, by a refusal
+// of the server's own networks (localNets): an address on one of them, or a
+// list that could not be read. They give the log its own cause words.
+var (
+	errOwnNetwork = errors.New("webpush: an own network")
+	errOwnUnread  = errors.New("webpush: own networks unreadable")
+)
 
 // refusedV4 are the IPv4 ranges that are not public unicast (the IANA IPv4
 // special-purpose address registry, RFC 6890 and its updates). They are
@@ -161,11 +175,13 @@ func controlAddress(network, address string, _ syscall.RawConn) error {
 // global address (a home network's IPv6, for example). It does not close a
 // global prefix that is routed to the server's network some other way; an
 // egress firewall closes that. The list is read again after localRefresh;
-// when it cannot be read, every connect is refused.
+// when it cannot be read, every connect is refused. A read that holds a
+// prefix shorter than /8 (IPv4) or /16 (IPv6) logs one warning.
 type localNets struct {
 	read    func() ([]net.Addr, error)
 	refresh time.Duration
 	now     func() time.Time
+	log     atomic.Pointer[slog.Logger] // NewSender sets it; nil: slog.Default
 
 	mu       sync.Mutex
 	at       time.Time
@@ -178,12 +194,12 @@ var local = &localNets{read: net.InterfaceAddrs, refresh: localRefresh, now: tim
 func (l *localNets) check(a netip.Addr) error {
 	ps, err := l.list()
 	if err != nil {
-		return fmt.Errorf("%w: the server's own addresses could not be read", errAddress)
+		return fmt.Errorf("%w: %w: the server's own addresses could not be read", errAddress, errOwnUnread)
 	}
 	a = a.Unmap().WithZone("")
 	for _, p := range ps {
 		if p.Contains(a) {
-			return fmt.Errorf("%w: %s is on a network of this server", errAddress, a)
+			return fmt.Errorf("%w: %w: %s is on a network of this server", errAddress, errOwnNetwork, a)
 		}
 	}
 	return nil
@@ -203,12 +219,24 @@ func (l *localNets) list() ([]netip.Prefix, error) {
 		return nil, err
 	}
 	ps := make([]netip.Prefix, 0, len(addrs))
+	var wide []string
 	for _, a := range addrs {
 		if p, ok := addrPrefix(a); ok {
 			ps = append(ps, p)
+			if (p.Addr().Is4() && p.Bits() < wideV4Bits) || (p.Addr().Is6() && p.Bits() < wideV6Bits) {
+				wide = append(wide, p.String())
+			}
 		}
 	}
 	l.prefixes, l.at = ps, now
+	if len(wide) > 0 {
+		log := l.log.Load()
+		if log == nil {
+			log = slog.Default()
+		}
+		log.Warn("web push: an interface network of this server is very wide; pushes to addresses in it are refused",
+			"networks", wide)
+	}
 	return ps, nil
 }
 

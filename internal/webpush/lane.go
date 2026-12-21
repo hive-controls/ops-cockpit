@@ -21,6 +21,12 @@ const (
 	testTTL = 60 * time.Second
 	// testEvery is the least time between two test pushes to one device.
 	testEvery = 30 * time.Second
+	// testBound test pushes in any testWindow (a sliding window) is the most
+	// the whole server queues, for new devices and the test route together,
+	// so a session cannot make the server post without end to a host it
+	// chose. Approval pushes are not counted.
+	testBound  = 10
+	testWindow = time.Minute
 )
 
 // Pusher sends one message to one subscription: *Sender in production. The
@@ -52,6 +58,10 @@ type Service struct {
 	// after each send's answer is recorded (or nothing was sent).
 	now  func() time.Time
 	done func()
+
+	// When the test pushes of the last testWindow were queued, oldest first.
+	testMu sync.Mutex
+	tests  []time.Time
 }
 
 // notice is one push to make: an approval to every device, or a test to one.
@@ -185,13 +195,29 @@ func (s *Service) purge(ctx context.Context) {
 	s.log.Info("web push: on", "key", s.key.id, "devices", n)
 }
 
-// enqueue queues a test push to one device; false when the queue is full.
-func (s *Service) enqueueTest(id string) bool {
+// enqueueTest queues a test push to one device. It refuses when testBound
+// test pushes were queued in the last testWindow (wait is then how long
+// until one more may be: more than zero) or when the queue is full (wait 0).
+func (s *Service) enqueueTest(id string) (queued bool, wait time.Duration) {
+	s.testMu.Lock()
+	defer s.testMu.Unlock()
+	now := s.now()
+	kept := s.tests[:0]
+	for _, t := range s.tests {
+		if now.Sub(t) < testWindow { // a clock that went back keeps it
+			kept = append(kept, t)
+		}
+	}
+	s.tests = kept
+	if len(s.tests) >= testBound {
+		return false, min(max(s.tests[0].Add(testWindow).Sub(now), time.Second), testWindow)
+	}
 	select {
 	case s.queue <- notice{kind: KindTest, sub: id}:
-		return true
+		s.tests = append(s.tests, now)
+		return true, 0
 	default:
-		return false
+		return false, 0
 	}
 }
 

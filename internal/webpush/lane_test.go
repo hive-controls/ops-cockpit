@@ -371,6 +371,7 @@ func TestTenDevices(t *testing.T) {
 	if e.rows() != MaxDevices {
 		t.Fatal("the eleventh device was stored")
 	}
+	e.clock.add(testWindow) // the ten test pushes used the server's minute
 	w = e.put(e.newBrowser(), ids[3])
 	e.want(w, http.StatusCreated, "a device that replaces its earlier subscription")
 	e.waitSends(1)
@@ -421,7 +422,7 @@ func TestDeviceStates(t *testing.T) {
 	p := payloadOf(t, e.push.all()[0])
 	e.ack(id, p.N, p.Ack)
 	d, _ := e.device(id)
-	if d.State != StateLive || d.LastDeliveredAt == "" || d.LastAcceptedAt == "" || d.LastStatus != 201 || d.LastFailure != "" {
+	if d.State != StateLive || d.LastDeliveredAt == "" || d.LastAcceptedAt == "" || e.record(id).LastStatus != 201 || d.LastFailure != "" {
 		t.Fatalf("after the receipt: %+v", d)
 	}
 	// A failure after live.
@@ -432,7 +433,7 @@ func TestDeviceStates(t *testing.T) {
 	e.want(e.do("POST", RouteSubscription+"/"+id+TestSuffix, credPerson, "{}"), http.StatusAccepted, "test")
 	e.waitSends(1)
 	d, _ = e.device(id)
-	if d.State != StatePresentInert || d.LastFailure != "auth" || d.LastStatus != 403 {
+	if d.State != StatePresentInert || d.LastFailure != "auth" || e.record(id).LastStatus != 403 {
 		t.Fatalf("after a failure: %+v", d)
 	}
 	// Accepted again, not yet confirmed: armed, and the failure is cleared.
@@ -493,13 +494,15 @@ func TestReceipt(t *testing.T) {
 		"another device's MAC": AckRequest{SID: other, N: 2, Ack: second.Ack},
 		"another n's MAC":      AckRequest{SID: id, N: 3, Ack: second.Ack},
 		"stale (message 1)":    AckRequest{SID: id, N: 1, Ack: first.Ack},
-		"unknown sid":          AckRequest{SID: strings.Repeat("d", 32), N: 2, Ack: receipt(e.s.ackKey, strings.Repeat("d", 32), 2)},
-		"n zero":               AckRequest{SID: id, N: 0, Ack: receipt(e.s.ackKey, id, 0)},
-		"n negative":           AckRequest{SID: id, N: -1, Ack: receipt(e.s.ackKey, id, -1)},
-		"short MAC":            AckRequest{SID: id, N: 2, Ack: second.Ack[:21]},
-		"not JSON":             "{",
-		"empty":                "",
-		"null":                 "null",
+		// The MAC covers n: message 1's receipt does not confirm message 2.
+		"message 1's MAC as message 2": AckRequest{SID: id, N: 2, Ack: first.Ack},
+		"unknown sid":                  AckRequest{SID: strings.Repeat("d", 32), N: 2, Ack: receipt(e.s.ackKey, strings.Repeat("d", 32), 2)},
+		"n zero":                       AckRequest{SID: id, N: 0, Ack: receipt(e.s.ackKey, id, 0)},
+		"n negative":                   AckRequest{SID: id, N: -1, Ack: receipt(e.s.ackKey, id, -1)},
+		"short MAC":                    AckRequest{SID: id, N: 2, Ack: second.Ack[:21]},
+		"not JSON":                     "{",
+		"empty":                        "",
+		"null":                         "null",
 	} {
 		w := e.do("POST", RouteAck, "", body)
 		if w.Code != http.StatusNoContent || w.Body.Len() != 0 {

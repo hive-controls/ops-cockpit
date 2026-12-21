@@ -29,7 +29,10 @@ import (
 // the one path NewSender -> newSender -> newClient. So no exported
 // constructor, option, field, flag, environment variable or build tag can
 // point a production sender at a private address: a new use anywhere else
-// fails here.
+// fails here. The same walk refuses the other ways to give a sender another
+// client: an assignment to a client field, or a Sender literal, outside
+// newSender; and an http.Transport, http.Client or net.Dialer made (a
+// literal, or new) outside newClient and guardedDialer.
 func TestTheSenderSeamIsReachableOnlyFromNewSender(t *testing.T) {
 	allowed := map[string]map[string]bool{
 		"newSender":     {"NewSender": true, "func newSender": true},
@@ -54,6 +57,7 @@ func TestTheSenderSeamIsReachableOnlyFromNewSender(t *testing.T) {
 		if af.Name.Name != "webpush" {
 			continue
 		}
+		imports := importNames(af)
 		for _, d := range af.Decls {
 			where := ""
 			switch d := d.(type) {
@@ -70,6 +74,13 @@ func TestTheSenderSeamIsReachableOnlyFromNewSender(t *testing.T) {
 				}
 			}
 			ast.Inspect(d, func(n ast.Node) bool {
+				if what := clientMaker(n, imports); what != "" {
+					uses++
+					if !clientMakers[what][where] {
+						t.Errorf("%s: %s in %q: the sender's client may be made only by newSender, newClient and guardedDialer",
+							fset.Position(n.Pos()), what, where)
+					}
+				}
 				id, ok := n.(*ast.Ident)
 				if !ok {
 					return true
@@ -91,9 +102,77 @@ func TestTheSenderSeamIsReachableOnlyFromNewSender(t *testing.T) {
 			})
 		}
 	}
-	if uses < 7 {
+	if uses < 11 {
 		t.Fatalf("found %d uses of the seam; the guard is not reading the package", uses)
 	}
+}
+
+// clientMakers says where each way to make or change the sender's client
+// is allowed (the where of the walk above).
+var clientMakers = map[string]map[string]bool{
+	"an assignment to a client field": {},
+	"a Sender literal":                {"newSender": true},
+	"an http.Transport":               {"newClient": true},
+	"an http.Client":                  {"newClient": true},
+	"a net.Dialer":                    {"guardedDialer": true},
+}
+
+// clientMaker names what n does to the sender's client ("" for nothing):
+// an assignment to a field named client, a Sender literal, or an
+// http.Transport, http.Client or net.Dialer literal or new(...).
+func clientMaker(n ast.Node, imports map[string]string) string {
+	typeName := func(e ast.Expr) string {
+		switch e := e.(type) {
+		case *ast.Ident:
+			if e.Name == "Sender" {
+				return "a Sender literal"
+			}
+		case *ast.SelectorExpr:
+			if x, ok := e.X.(*ast.Ident); ok {
+				switch imports[x.Name] + "." + e.Sel.Name {
+				case "net/http.Transport":
+					return "an http.Transport"
+				case "net/http.Client":
+					return "an http.Client"
+				case "net.Dialer":
+					return "a net.Dialer"
+				}
+			}
+		}
+		return ""
+	}
+	switch n := n.(type) {
+	case *ast.AssignStmt:
+		for _, l := range n.Lhs {
+			if sel, ok := l.(*ast.SelectorExpr); ok && sel.Sel.Name == "client" {
+				return "an assignment to a client field"
+			}
+		}
+	case *ast.CompositeLit:
+		return typeName(n.Type)
+	case *ast.CallExpr:
+		if f, ok := n.Fun.(*ast.Ident); ok && f.Name == "new" && len(n.Args) == 1 {
+			if what := typeName(n.Args[0]); what != "a Sender literal" {
+				return what
+			}
+			return "a Sender made with new"
+		}
+	}
+	return ""
+}
+
+// importNames maps each import's name in the file to its path.
+func importNames(af *ast.File) map[string]string {
+	out := map[string]string{}
+	for _, im := range af.Imports {
+		path := strings.Trim(im.Path.Value, `"`)
+		name := path[strings.LastIndex(path, "/")+1:]
+		if im.Name != nil {
+			name = im.Name.Name
+		}
+		out[name] = path
+	}
+	return out
 }
 
 // localFake is a localNets over a fixed list of interface addresses.
@@ -369,7 +448,7 @@ func TestFailureCausesAreTheSameToEveryCaller(t *testing.T) {
 		fields = append(fields, list.Body.String())
 		all := strings.ReplaceAll(strings.Join(fields, "\n"), e.idOf(put), "<id>")
 		seen = append(seen, all)
-		if !strings.Contains(all, `"last_failure":"unreachable"`) || !strings.Contains(all, `"last_status":0`) {
+		if !strings.Contains(all, `"last_failure":"unreachable"`) || strings.Contains(all, `last_status`) {
 			t.Fatalf("%s: the routes do not show the failure: %s", c.word, all)
 		}
 		if text := logText(logs); !strings.Contains(text, `"cause":"`+c.word+`"`) {

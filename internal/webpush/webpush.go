@@ -31,7 +31,10 @@
 // notice is dropped and one warning names the request id. One worker takes
 // notices in order and sends each to every stored device of the current
 // server key, in parallel; it stops when the server's base context ends. A
-// new subscription gets one test push. The push's TTL ends when the request
+// new subscription gets one test push, unless the server has queued 10 test
+// pushes in the last minute (a sliding window over new devices and the test
+// route together; approval pushes are not counted): then it still gets its
+// 201 and the log has one line. The push's TTL ends when the request
 // stops waiting (60 seconds for a test), and its Topic is the request id.
 //
 // # The payload
@@ -62,7 +65,8 @@
 // valid P-256 point (400) and an authentication secret of 16 octets (400),
 // and name the current key id (409); an eleventh device is 409. "replaces"
 // removes the device's earlier subscription. A test push is at most one per
-// device every 30 seconds (429). A subscription is not tied to a session: it
+// device every 30 seconds, and at most 10 a minute for the whole server
+// (429 with Retry-After). A subscription is not tied to a session: it
 // ends when the browser removes it, the operator forgets it, the push
 // service answers 404 or 410, or the server key changes.
 //
@@ -73,8 +77,9 @@
 // rate-limited; a 5xx after its retry is unreachable). armed: the push
 // service accepted the latest message (201; any other 2xx is refused). live:
 // the device confirmed the latest message with its receipt. A send still
-// under way changes nothing. Why a connection failed (an address refused, a
-// name not resolved, a connection that failed) is in the log only: every
+// under way changes nothing. Why a connection failed (an address refused,
+// an own network, a name not resolved, a connection that failed) is in the
+// log only: every
 // field a caller can read is the same for all of them, so the routes cannot
 // be used to probe the server's own network.
 //

@@ -301,12 +301,31 @@ func (e *laneEnv) device(id string) (Device, bool) {
 	e.t.Helper()
 	w := e.do("POST", RouteDevices, credPerson, "{}")
 	e.want(w, http.StatusOK, "devices")
+	if strings.Contains(w.Body.String(), "last_status") {
+		e.t.Fatalf("the devices answer shows the push service's status: %s", w.Body.String())
+	}
 	for _, d := range decodeDevices(e.t, w.Body.Bytes()) {
 		if d.ID == id {
 			return d, true
 		}
 	}
 	return Device{}, false
+}
+
+// record reads one device as the operator's list shows it (with the status).
+func (e *laneEnv) record(id string) Record {
+	e.t.Helper()
+	list, err := List(context.Background(), e.s.db)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	for _, r := range list {
+		if r.ID == id {
+			return r
+		}
+	}
+	e.t.Fatalf("no record %s", id)
+	return Record{}
 }
 
 func (e *laneEnv) state(id string) string {

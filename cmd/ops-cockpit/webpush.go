@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strconv"
 	"text/tabwriter"
 
 	"github.com/hive-controls/ops-cockpit/internal/config"
@@ -114,13 +115,16 @@ func runWebPush(ctx context.Context, args []string, getenv func(string) string, 
 			return 0
 		}
 		tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(tw, "ID\tHOST\tADDED\tSTATE\tLAST_FAILURE")
+		fmt.Fprintln(tw, "ID\tHOST\tADDED\tSTATE\tLAST_STATUS\tLAST_FAILURE")
 		for _, d := range list {
-			failure := d.LastFailure
+			status, failure := "-", d.LastFailure
+			if d.LastStatus != 0 {
+				status = strconv.Itoa(d.LastStatus)
+			}
 			if failure == "" {
 				failure = "-"
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", d.ID, d.Host, d.CreatedAt, d.State, failure)
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", d.ID, d.Host, d.CreatedAt, d.State, status, failure)
 		}
 		_ = tw.Flush()
 		return 0

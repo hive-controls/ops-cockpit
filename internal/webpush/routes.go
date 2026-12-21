@@ -122,7 +122,8 @@ func decodeKey(v string) ([]byte, bool) {
 }
 
 // handlePut is PUT /v1/web-push/subscription: store this browser's
-// subscription. 201 when it is new (and a test push is queued for it), 200
+// subscription. 201 when it is new (and a test push is queued for it while
+// the server-wide bound allows), 200
 // when the server already holds exactly it; the answer is the Device.
 // Refusals: 400 for a body or URL rule (never echoing the endpoint), 409
 // for another server key or when MaxDevices are held, 413 for a long body.
@@ -210,7 +211,12 @@ func (s *Service) handlePut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.log.Info("web push: device added", "subscription", out.id, "host", endpointHost(out.endpoint))
-	if !s.enqueueTest(out.id) {
+	switch queued, wait := s.enqueueTest(out.id); {
+	case queued:
+	case wait > 0:
+		s.log.Warn("web push: the test push limit is reached; the new device gets no test push", "subscription", out.id,
+			"limit", strconv.Itoa(testBound)+" a minute")
+	default:
 		s.log.Warn("web push: the queue is full; the new device gets no test push", "subscription", out.id)
 	}
 	httpapi.WriteJSON(w, http.StatusCreated, out.device())
@@ -260,7 +266,9 @@ func notFound(w http.ResponseWriter) { httpapi.WriteError(w, http.StatusNotFound
 
 // handleTest is POST /v1/web-push/subscription/{id}/test: queue a test push
 // to one device. 202 with the Device; 404 for an id the server does not
-// hold; 429 within testEvery of the device's last test.
+// hold; 429 within testEvery of the device's last test, or when the server
+// queued testBound test pushes in the last testWindow; 503 when the queue is
+// full.
 func (s *Service) handleTest(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if !validID(id) {
@@ -289,7 +297,12 @@ func (s *Service) handleTest(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		// Queued inside the transaction: a full queue rolls the mark back.
-		if !s.enqueueTest(id) {
+		switch queued, wait := s.enqueueTest(id); {
+		case queued:
+		case wait > 0:
+			return &refusal{status: http.StatusTooManyRequests, msg: "this server sends at most " + strconv.Itoa(testBound) + " test pushes a minute",
+				hint: "retry after the Retry-After seconds", retryAfter: int(math.Ceil(wait.Seconds()))}
+		default:
 			return &refusal{status: http.StatusServiceUnavailable, msg: "the push queue is full", hint: "retry in a few seconds", retryAfter: 5}
 		}
 		return nil

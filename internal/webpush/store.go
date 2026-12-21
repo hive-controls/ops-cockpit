@@ -26,9 +26,9 @@ const (
 	StateLive = "live"
 )
 
-// Device is what the routes and ops-cockpit web-push list show of one
-// subscription. It never holds the endpoint's path or the browser's keys.
-// A time that is not known is "".
+// Device is what the routes show of one subscription. It never holds the
+// endpoint's path or the browser's keys, nor the push service's HTTP status
+// (only Record has that). A time that is not known is "".
 type Device struct {
 	ID    string `json:"id"`
 	Host  string `json:"host"` // the push service's host name
@@ -36,16 +36,25 @@ type Device struct {
 	// CreatedAt is when the subscription was stored.
 	CreatedAt string `json:"created_at"`
 	State     string `json:"state"`
-	// LastAttemptAt is when the last finished send started; LastStatus its
-	// HTTP status (0: no answer came, or nothing was sent yet) and
-	// LastFailure its kind ("" when it was accepted, or before any send):
+	// LastAttemptAt is when the last finished send started and LastFailure
+	// its kind ("" when it was accepted, or before any send):
 	// unreachable, refused, auth, too-large or rate-limited. Why a
 	// connection failed is in the server's log only.
 	LastAttemptAt   string `json:"last_attempt_at"`
-	LastStatus      int    `json:"last_status"`
 	LastFailure     string `json:"last_failure"`
 	LastAcceptedAt  string `json:"last_accepted_at"`
 	LastDeliveredAt string `json:"last_delivered_at"`
+}
+
+// Record is what ops-cockpit web-push list shows of one subscription: the
+// Device and the push service's HTTP status of the last finished send
+// (0: no answer came, or nothing was sent yet). The status is kept from the
+// routes: with a push host the caller chose, it would tell that caller how a
+// host answered a POST from the server's address. The server's log has it
+// too.
+type Record struct {
+	Device
+	LastStatus int `json:"last_status"`
 }
 
 // row is one stored subscription.
@@ -91,7 +100,7 @@ func (r row) state() string {
 func (r row) device() Device {
 	return Device{
 		ID: r.id, Host: endpointHost(r.endpoint), KeyID: r.keyID, CreatedAt: r.createdAt, State: r.state(),
-		LastAttemptAt: r.lastAttemptAt.String, LastStatus: int(r.lastStatus.Int64), LastFailure: r.lastFailure.String,
+		LastAttemptAt: r.lastAttemptAt.String, LastFailure: r.lastFailure.String,
 		LastAcceptedAt: r.lastAcceptedAt.String, LastDeliveredAt: r.lastDeliveredAt.String,
 	}
 }
@@ -128,16 +137,16 @@ func loadRows(ctx context.Context, q querier, where string, args ...any) ([]row,
 	return out, rows.Err()
 }
 
-// List returns every stored subscription, oldest first, as a Device: the
+// List returns every stored subscription, oldest first, as a Record: the
 // operator's ops-cockpit web-push list. It only reads.
-func List(ctx context.Context, db *store.DB) ([]Device, error) {
+func List(ctx context.Context, db *store.DB) ([]Record, error) {
 	rows, err := loadRows(ctx, db, "1")
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Device, 0, len(rows))
+	out := make([]Record, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, r.device())
+		out = append(out, Record{Device: r.device(), LastStatus: int(r.lastStatus.Int64)})
 	}
 	return out, nil
 }

@@ -124,7 +124,11 @@ type token struct {
 // and names contact, an "https:" URL or a "mailto:" address, as the sub of
 // its tokens. It connects only through the guarded transport.
 func NewSender(key *ecdsa.PrivateKey, contact string, log *slog.Logger) (*Sender, error) {
-	return newSender(key, contact, log, guardedDialer().DialContext, nil)
+	s, err := newSender(key, contact, log, guardedDialer().DialContext, nil)
+	if err == nil {
+		local.log.Store(s.log)
+	}
+	return s, err
 }
 
 // newSender is NewSender on another dialer and root pool: the test seam.
@@ -393,6 +397,10 @@ func netCause(err error) string {
 	var alert tls.AlertError
 	var recErr tls.RecordHeaderError
 	switch {
+	case errors.Is(err, errOwnNetwork):
+		return "own network"
+	case errors.Is(err, errOwnUnread):
+		return "own networks unreadable"
 	case errors.Is(err, errAddress):
 		return "address refused"
 	case errors.Is(err, context.DeadlineExceeded) || isTimeout(err):
