@@ -21,7 +21,7 @@ sh scripts/conformance.sh   # the ops-kit conformance suite against a freshly bu
 
 `make e2e` needs the browsers once: `cd web && npx playwright install chromium webkit`. Some browser tests build `opskit` at the version `go.mod` pins with `go install`, so they need network access.
 
-Every pull request must pass `make check-all`. CI also runs the conformance suite, the browser tests, `govulncheck`, and the checks on macOS and Windows when the pull request has the `cross-os` label.
+Every pull request must pass `make check-all`. CI also runs the conformance suite, the browser tests, `govulncheck`, and the checks on macOS and Windows when the pull request has the `cross-os` label. The browser tests are skipped only for a pull request whose every changed file is documentation (`*.md`, `docs/`, `LICENSE*`) or a Go test file (`*_test.go`); they always run on `main` (`scripts/browser-tests-needed.sh` decides).
 
 ## Rules that the checks enforce
 

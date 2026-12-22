@@ -12,9 +12,11 @@ permissions:
 
 # One run at a time per pull request: a new push or a new label cancels the run
 # it replaces and starts a full one, so several labels added together (Dependabot
-# does that) end as one run. Every run on a pull request runs every job: a run
-# whose jobs were skipped for an unrelated label would report "skipped" for the
-# required checks, and GitHub counts that as passing, which could hide a failure.
+# does that) end as one run. Every run on a pull request runs every job, but
+# one: a run whose jobs were skipped for an unrelated label would report
+# "skipped" for the required checks, and GitHub counts that as passing, which
+# could hide a failure. The one is the browser tests, skipped on purpose when
+# the change cannot reach the browser (the browser-needed job below).
 # Runs on main and runs started by hand are never cancelled: each has its own
 # group, named by the run id.
 concurrency:
@@ -135,10 +137,40 @@ jobs:
           echo "::error::The ops-kit conformance suite failed against this server: see the step 'Conformance suite (pinned ops-kit against this server)'."
           exit 1
 
+  # Whether a pull request can change what the browser gets: it cannot when
+  # every changed file is documentation or a Go test file
+  # (scripts/browser-tests-needed.sh says which, and why, in its log). Every
+  # other event answers "run".
+  browser-needed:
+    name: Browser tests needed?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Decide from the changed files
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: echo "run=$(sh scripts/browser-tests-needed.sh)" >> "$GITHUB_OUTPUT"
+
   # The browser tests run beside the job above rather than after it: they need
   # their own UI build and two browsers, and are the longest part of a run.
+  # They are skipped only when the job before says "false": a job skipped by
+  # its own condition reports its check as passed, so such a pull request can
+  # merge. Any other answer, none included (that job failed), runs them.
   browser:
     name: Browser tests (Chromium, WebKit)
+    needs: browser-needed
+    if: ${{ !cancelled() && needs.browser-needed.outputs.run != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
