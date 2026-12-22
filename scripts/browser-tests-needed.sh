@@ -4,6 +4,8 @@
 #
 #   scripts/browser-tests-needed.sh            on CI: reads EVENT, BASE and HEAD
 #   scripts/browser-tests-needed.sh --stdin    the changed files, one per line, on standard input
+#   scripts/browser-tests-needed.sh --matching prints the files on standard input that the rule skips (for the
+#                                              test that holds no such file can reach the browser)
 #
 # The browser tests run against the real server, so Go server code can change
 # what they see. They are skipped only for a pull request whose every changed
@@ -14,19 +16,24 @@
 
 set -u
 
+# The rule, in one place: a file that cannot change what the browser gets.
+skippable() {
+	case "$1" in
+	*.md | docs/* | LICENSE* | *_test.go) return 0 ;;
+	esac
+	return 1
+}
+
 decide() {
 	any=false
 	while IFS= read -r f || [ -n "$f" ]; do
 		[ -n "$f" ] || continue
 		any=true
-		case "$f" in
-		*.md | docs/* | LICENSE* | *_test.go) ;;
-		*)
+		if ! skippable "$f"; then
 			echo "$f can change what the browser gets: run" >&2
 			echo true
 			return
-			;;
-		esac
+		fi
 	done
 	if $any; then
 		echo "every changed file is documentation or a Go test: skip" >&2
@@ -39,6 +46,12 @@ decide() {
 
 if [ "${1:-}" = "--stdin" ]; then
 	decide
+	exit 0
+fi
+if [ "${1:-}" = "--matching" ]; then
+	while IFS= read -r f || [ -n "$f" ]; do
+		[ -n "$f" ] && skippable "$f" && printf '%s\n' "$f"
+	done
 	exit 0
 fi
 
