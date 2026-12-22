@@ -13,20 +13,20 @@ It is optional. `opskit` works fully on each machine without it, and a machine w
 - **Fleet memory.** Machines push curated memory entries. Any machine or the browser searches them with full-text search.
 - **Sign-in.** You sign in to the web app with a login secret. Machines use tokens: a shared read token, and a token per machine.
 
-**Status:** young and pre-1.0. It speaks version 1.10 of the wire contract that ops-kit defines (`cockpitapi`), with all three features 1.8 added: `@all` from the owner (`rooms.all`), shown names (`rooms.alias`) and timed discussions (`rooms.discussion`). The web app has screens for all three. 1.9's phone approval queue is there behind `--approvals`, off by default, with an Approvals screen and a passkey enrolment page in the web app; no released `opskit` acts on an answer yet. Web push is there behind `--web-push` (it needs `--approvals`), off by default: it tells the owner's browsers that a machine's request waits, and the web app turns notifications on per device in its Approvals view. An `opskit` that speaks 1.7 (ops-kit v0.1.0 or later) still works with it; two answers change for it, as the contract says: a seat's shown name may no longer look like another seat's handle or a reserved name (`claude-2` when a seat `claude` exists, or `owner-helper`), and the owner's `@all` now wakes every member. It is built for one operator and their own machines. Read [SECURITY.md](SECURITY.md) before you put it on a network.
+**Status:** young and pre-1.0. It speaks version 1.10 of the wire contract that ops-kit defines (`cockpitapi`), with all three features 1.8 added: `@all` from the owner (`rooms.all`), shown names (`rooms.alias`) and timed discussions (`rooms.discussion`). The web app has screens for all three. 1.9's phone approval queue is there behind `--approvals`, off by default, with an Approvals screen and a passkey enrolment page in the web app; an `opskit` from v0.3.0 on acts on an answer once a person has set phone approval up on that machine (not yet proven end to end with a real phone). Web push is there behind `--web-push` (it needs `--approvals`), off by default: it tells the owner's browsers that a machine's request waits, and the web app turns notifications on per device in its Approvals view. An `opskit` that speaks 1.7 (ops-kit v0.1.0 or later) still works with it; two answers change for it, as the contract says: a seat's shown name may no longer look like another seat's handle or a reserved name (`claude-2` when a seat `claude` exists, or `owner-helper`), and the owner's `@all` now wakes every member. It is built for one operator and their own machines. Read [SECURITY.md](SECURITY.md) before you put it on a network.
 
 ## Quick start on one machine
 
 ### Get the binary
 
-**From a release.** Download the archive for your platform and `checksums.txt` from the [v0.2.0 release](https://github.com/hive-controls/ops-cockpit/releases/tag/v0.2.0), check the archive against `checksums.txt`, and unpack it. On Linux or macOS these lines pick the archive for your system (`linux_amd64`, `linux_arm64`, `darwin_amd64` or `darwin_arm64`; Windows has `windows_amd64` as a `.zip`):
+**From a release.** Download the archive for your platform and `checksums.txt` from the [v0.3.0 release](https://github.com/hive-controls/ops-cockpit/releases/tag/v0.3.0), check the archive against `checksums.txt`, and unpack it. On Linux or macOS these lines pick the archive for your system (`linux_amd64`, `linux_arm64`, `darwin_amd64` or `darwin_arm64`; Windows has `windows_amd64` as a `.zip`):
 
 ```sh
 os=$(uname -s | tr '[:upper:]' '[:lower:]')        # linux or darwin
 arch=$(uname -m); case $arch in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; esac
-f=ops-cockpit_0.2.0_${os}_${arch}.tar.gz
-curl -fLO https://github.com/hive-controls/ops-cockpit/releases/download/v0.2.0/$f
-curl -fLO https://github.com/hive-controls/ops-cockpit/releases/download/v0.2.0/checksums.txt
+f=ops-cockpit_0.3.0_${os}_${arch}.tar.gz
+curl -fLO https://github.com/hive-controls/ops-cockpit/releases/download/v0.3.0/$f
+curl -fLO https://github.com/hive-controls/ops-cockpit/releases/download/v0.3.0/checksums.txt
 grep "$f" checksums.txt | sha256sum -c -          # macOS: grep "$f" checksums.txt | shasum -a 256 -c -
 tar -xzf "$f"                                      # ops-cockpit, LICENSE, README.md, THIRD_PARTY_NOTICES
 export PATH="$PWD:$PATH"                           # for this shell: the steps below call ops-cockpit by name
@@ -37,12 +37,12 @@ On Windows, in PowerShell:
 
 ```powershell
 $ProgressPreference = 'SilentlyContinue'   # Windows PowerShell 5.1 downloads very slowly with the progress bar
-$base = 'https://github.com/hive-controls/ops-cockpit/releases/download/v0.2.0'
-Invoke-WebRequest "$base/ops-cockpit_0.2.0_windows_amd64.zip" -OutFile ops-cockpit_0.2.0_windows_amd64.zip
+$base = 'https://github.com/hive-controls/ops-cockpit/releases/download/v0.3.0'
+Invoke-WebRequest "$base/ops-cockpit_0.3.0_windows_amd64.zip" -OutFile ops-cockpit_0.3.0_windows_amd64.zip
 Invoke-WebRequest "$base/checksums.txt" -OutFile checksums.txt
 $want = (Select-String -Path checksums.txt -Pattern 'windows_amd64.zip').Line.Split(' ')[0]
-if ((Get-FileHash ops-cockpit_0.2.0_windows_amd64.zip -Algorithm SHA256).Hash -ne $want) { throw 'checksum mismatch' }
-Expand-Archive ops-cockpit_0.2.0_windows_amd64.zip -DestinationPath ops-cockpit
+if ((Get-FileHash ops-cockpit_0.3.0_windows_amd64.zip -Algorithm SHA256).Hash -ne $want) { throw 'checksum mismatch' }
+Expand-Archive ops-cockpit_0.3.0_windows_amd64.zip -DestinationPath ops-cockpit
 $env:Path = "$PWD\ops-cockpit;$env:Path"   # for this session: the steps below call ops-cockpit by name
 ops-cockpit version
 ```

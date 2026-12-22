@@ -75,7 +75,7 @@ Without TLS or `--behind-tls-proxy`, a non-loopback listen address refuses to st
 - **Shape A has no use for it.** On a loopback-only server the phone cannot reach the server, and on the same machine the terminal is the better place to approve. Leave it off.
 - **A passkey needs a name.** The phone's browser makes and uses a passkey only on `https` with a DNS name and a certificate it trusts, or on `localhost`. An IP address cannot hold a passkey, not even over `https`. Shape B can use it with the mesh VPN's name and certificate; shape C with its public name and certificate.
 - **The screens.** With `--approvals` on, the web app shows Approvals in its navigation and serves the enrolment page that `opskit` links to. Off, neither exists.
-- **Nothing acts on an answer yet.** The `opskit` side that waits for an answer on the machine is not released. Until it is, an answer given on the phone changes nothing on any machine.
+- **An answer acts only where a person set it up.** An `opskit` from v0.3.0 on acts on an answer only on a machine where a person has set phone approval up; on any other machine an answer given on the phone changes nothing. This has not yet been proven end to end with a real phone.
 - **Nothing is deleted.** Every request, with its whole command text, and every enrolment is kept. Read the [phone approval section of SECURITY.md](../SECURITY.md#phone-approval-off-by-default) before you turn it on: every holder of the read token can read the command texts.
 
 ## Web push (`--web-push`)
