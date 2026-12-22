@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/hive-controls/ops-cockpit/internal/app"
 	"github.com/hive-controls/ops-cockpit/internal/config"
+	"github.com/hive-controls/ops-cockpit/internal/httpapi"
 	"github.com/hive-controls/ops-cockpit/internal/retention"
 	"github.com/hive-controls/ops-kit/cockpitapi"
 )
@@ -695,27 +697,34 @@ func (s *server) stop() {
 // call makes one request and returns the status and body; it reports a
 // transport error as status 0 so it may run off the test goroutine.
 func (s *server) call(method, path, bearer string, body any) (int, string) {
+	code, _, b := s.callHeader(method, path, bearer, body)
+	return code, b
+}
+
+// callHeader is call that also returns the response's headers (nil with
+// status 0).
+func (s *server) callHeader(method, path, bearer string, body any) (int, http.Header, string) {
 	var rd io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
-			return 0, err.Error()
+			return 0, nil, err.Error()
 		}
 		rd = bytes.NewReader(b)
 	}
 	req, err := http.NewRequest(method, s.base+path, rd)
 	if err != nil {
-		return 0, err.Error()
+		return 0, nil, err.Error()
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+bearer)
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return 0, err.Error()
+		return 0, nil, err.Error()
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(resp.Body)
-	return resp.StatusCode, string(b)
+	return resp.StatusCode, resp.Header, string(b)
 }
 
 // TestImportedRowsAreServedLikeAnyOther: with the server running, an
@@ -769,8 +778,15 @@ func TestImportedRowsAreServedLikeAnyOther(t *testing.T) {
 }
 
 // TestImportBesideARunningServer: 2,000 rows of each kind are imported while
-// machines push and send to the running server; every request is answered
-// 2xx, and every row is stored.
+// two machines push and send to the running server. The import holds the
+// database's write lock in short batches, and a server write waits for it
+// only for its own budget, so on a slow host a request can be told to retry:
+// the contract's busy answer (503 with Retry-After), which writes nothing. The
+// test holds the server to what a machine relies on: every answer is 2xx or
+// that busy answer; a request told to retry is sent again after Retry-After,
+// the way the kit does, and then succeeds; every row a machine sent is
+// stored, and so is every imported row; and only a few requests are told to
+// retry.
 func TestImportBesideARunningServer(t *testing.T) {
 	if testing.Short() {
 		t.Skip("writes 4,000 rows")
@@ -786,10 +802,14 @@ func TestImportBesideARunningServer(t *testing.T) {
 	}
 	memFile, busFile := writeFile(t, exportBytes(t, kindMemory, mem)), writeFile(t, exportBytes(t, kindBus, msgs))
 
+	// liveTries bounds the sends of one live row: the first and its retries.
+	const liveTries = 5
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
-	var sent, failed atomic.Int64
-	var firstFailure atomic.Value
+	var sent, toldToRetry, storedOnRetry, gaveUp atomic.Int64
+	var wrong, firstGaveUp atomic.Value // the first answer that is neither 2xx nor the busy answer; the first row never stored
+	var mu sync.Mutex
+	acked := map[string]map[string]bool{"memory_entries": {}, "bus_messages": {}} // table -> ids answered 2xx
 	for w := 0; w < 2; w++ {
 		wg.Add(1)
 		go func(w int) {
@@ -800,27 +820,46 @@ func TestImportBesideARunningServer(t *testing.T) {
 					return
 				default:
 				}
+				if wrong.Load() != nil {
+					return
+				}
 				id := fmt.Sprintf("live-%d-%d", w, n)
-				var code int
-				var body string
-				if n%2 == 0 {
-					code, body = s.call("POST", cockpitapi.RouteMemory, s.machine, []cockpitapi.MemoryPushEntry{{ID: id, MachineID: "m-live", Summary: "live push"}})
-				} else {
-					code, body = s.call("POST", cockpitapi.RouteBusMessages, s.machine, []cockpitapi.BusEnvelope{{ID: id, ToProject: "arena", MachineID: "m-live", Subject: "live send"}})
+				route, table, body := cockpitapi.RouteMemory, "memory_entries", any([]cockpitapi.MemoryPushEntry{{ID: id, MachineID: "m-live", Summary: "live push"}})
+				if n%2 == 1 {
+					route, table, body = cockpitapi.RouteBusMessages, "bus_messages", []cockpitapi.BusEnvelope{{ID: id, ToProject: "arena", MachineID: "m-live", Subject: "live send"}}
 				}
 				sent.Add(1)
-				if code/100 != 2 {
-					failed.Add(1)
-					firstFailure.CompareAndSwap(nil, fmt.Sprintf("%d %s", code, body))
+				for try := 1; ; try++ {
+					code, h, resp := s.callHeader("POST", route, s.machine, body)
+					if code/100 == 2 {
+						if try > 1 {
+							storedOnRetry.Add(1)
+						}
+						mu.Lock()
+						acked[table][id] = true
+						mu.Unlock()
+						break
+					}
+					if err := busyAnswer(code, h, resp); err != nil {
+						wrong.CompareAndSwap(nil, fmt.Sprintf("%s %s, send %d: %v", route, id, try, err))
+						return
+					}
+					if try == 1 {
+						toldToRetry.Add(1)
+					}
+					if try == liveTries {
+						gaveUp.Add(1)
+						firstGaveUp.CompareAndSwap(nil, id)
+						break
+					}
+					time.Sleep(time.Duration(httpapi.BusyRetryAfterSeconds) * time.Second) // what busyAnswer checked Retry-After against
 				}
 			}
 		}(w)
 	}
-	// The time between batch starts: how long each batch held the write lock
-	// (and, after the first, the pause between batches).
-	var marks []time.Time
+	batches := 0
 	restore := beforeImportBatch
-	beforeImportBatch = func(int) error { marks = append(marks, time.Now()); return nil }
+	beforeImportBatch = func(int) error { batches++; return nil }
 	defer func() { beforeImportBatch = restore }()
 	began := time.Now()
 	for _, f := range []string{memFile, busFile} {
@@ -833,16 +872,55 @@ func TestImportBesideARunningServer(t *testing.T) {
 	took := time.Since(began)
 	close(stop)
 	wg.Wait()
-	var longest time.Duration
-	for i := 1; i < len(marks); i++ {
-		longest = max(longest, marks[i].Sub(marks[i-1]))
-	}
-	t.Logf("imported 4,000 rows in %v, %d batches, the longest %v, beside %d requests", took, len(marks), longest, sent.Load())
-	if f := failed.Load(); f > 0 {
-		t.Fatalf("%d of %d requests to the running server failed during the import; the first: %v", f, sent.Load(), firstFailure.Load())
+	t.Logf("imported 4,000 rows in %v (%d batches) beside %d live requests; %d were told to retry (503), %d of them stored on a retry",
+		took.Round(time.Millisecond), batches, sent.Load(), toldToRetry.Load(), storedOnRetry.Load())
+	if w := wrong.Load(); w != nil {
+		t.Fatalf("a live request got an answer other than 2xx or the busy answer: %v", w)
 	}
 	if sent.Load() == 0 {
 		t.Fatal("no request ran during the import")
+	}
+	// At most 5% of the live requests may be told to retry. The worst seen on
+	// a slow CI runner was 2.5% (14 of 555); a fast host sees none. The bound
+	// catches an import that starves the server's writes: batches that hold
+	// the lock too long, or no room for the server between them.
+	if n, all := toldToRetry.Load(), sent.Load(); n*20 > all {
+		t.Fatalf("%d of %d live requests (more than 5%%) were told to retry during the import", n, all)
+	}
+	if n := gaveUp.Load(); n > 0 {
+		t.Fatalf("%d live rows were told to retry %d times and never stored; the first: %v", n, liveTries, firstGaveUp.Load())
+	}
+
+	// Every live row answered 2xx is stored, and no other live row is.
+	db, err := app.OpenExistingStore(context.Background(), dir, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for table, want := range acked {
+		rows, err := db.Query(`SELECT id FROM ` + table + ` WHERE id LIKE 'live-%'`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]bool{}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			got[id] = true
+		}
+		if err := rows.Close(); err != nil {
+			t.Fatal(err)
+		}
+		for id := range want {
+			if !got[id] {
+				t.Fatalf("%s: live row %s was answered 2xx but is not stored (%d answered, %d stored)", table, id, len(want), len(got))
+			}
+		}
+		if len(got) != len(want) {
+			t.Fatalf("%s: %d live rows stored, %d answered 2xx", table, len(got), len(want))
+		}
 	}
 	if code, out, _ := importCmd(t, memFile, "--data-dir", dir, "--verify"); code != 0 {
 		t.Fatalf("verify memory: %s", out)
@@ -850,6 +928,18 @@ func TestImportBesideARunningServer(t *testing.T) {
 	if code, out, _ := importCmd(t, busFile, "--data-dir", dir, "--verify"); code != 0 {
 		t.Fatalf("verify bus: %s", out)
 	}
+}
+
+// busyAnswer reports why an answer is not the server's one busy answer: 503,
+// Retry-After httpapi.BusyRetryAfterSeconds, and the shared error and hint.
+func busyAnswer(code int, h http.Header, body string) error {
+	var eb cockpitapi.ErrorBody
+	_ = json.Unmarshal([]byte(body), &eb)
+	if code != http.StatusServiceUnavailable || h.Get("Retry-After") != strconv.Itoa(httpapi.BusyRetryAfterSeconds) ||
+		eb.Error != "the server's database is busy" || eb.Hint != "try again in a moment" {
+		return fmt.Errorf("%d, Retry-After %q, body %s", code, h.Get("Retry-After"), body)
+	}
+	return nil
 }
 
 // TestTheDocumentedExampleImports: the example file in docs/reference.md
