@@ -1,26 +1,38 @@
 // The worker's handlers against a fake worker scope: a push is shown before its receipt is sent, a receipt that fails
-// changes nothing, an unreadable push is shown and never confirmed, and a tap only brings up the Approvals view.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+// changes nothing, an unreadable push is shown and never confirmed, a tap only brings up the Approvals view, and a
+// page's close-stale message closes only approval notifications of requests no longer waiting.
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { CLICK_TARGET, OPEN_MESSAGE } from "./logic";
+import { ApprovalListMaxLimit } from "../generated/cockpitapi";
+import { CLICK_TARGET, CLOSE_STALE_MESSAGE, LIST_MESSAGE, MAX_WAITING, OPEN_MESSAGE } from "./logic";
 import { attach, type SwClickEvent, type SwExtendable, type SwPushEvent, type SwScope, type SwWindow } from "./worker";
 
 const RID = "0123456789abcdef0123456789abcdef";
 const SID = "fedcba9876543210fedcba9876543210";
 const ACK = "AbCdEfGhIjKlMnOpQrSt_-";
 
-function fakeScope(opts: { windows?: SwWindow[]; fetchFails?: boolean } = {}) {
+function fakeScope(opts: { windows?: SwWindow[]; fetchFails?: boolean; notifications?: unknown[]; readFails?: boolean; showFails?: boolean; hold?: Promise<void> } = {}) {
   const order: string[] = [];
   const handlers = new Map<string, (e: unknown) => void>();
   const shown: { title: string; options: Record<string, unknown> }[] = [];
   const posts: { url: string; init: RequestInit }[] = [];
   const opened: string[] = [];
+  const notifications = (opts.notifications ?? []).map((data) => ({ data, tag: "", title: "", body: "", close: vi.fn() }));
   const scope: SwScope = {
     registration: {
+      getNotifications: vi.fn(async () => {
+        order.push("read");
+        if (opts.readFails) throw new Error("not now");
+        return notifications.filter((n) => n.close.mock.calls.length === 0);
+      }),
       showNotification: vi.fn(async (title: string, options: object) => {
         order.push("show");
-        shown.push({ title, options: options as Record<string, unknown> });
+        if (opts.hold) await opts.hold;
+        if (opts.showFails) throw new TypeError("no permission");
+        const o = options as Record<string, unknown>;
+        shown.push({ title, options: o });
+        notifications.push({ data: o.data, tag: (o.tag as string | undefined) ?? "", title, body: o.body as string, close: vi.fn() });
       }),
     },
     clients: {
@@ -50,7 +62,14 @@ function fakeScope(opts: { windows?: SwWindow[]; fetchFails?: boolean } = {}) {
     const notification = { close: vi.fn() };
     return { notification, done: run("notificationclick", { notification } as Partial<SwClickEvent>) };
   };
-  return { scope, handlers, order, shown, posts, opened, push, click };
+  const message = (data: unknown, ports: { postMessage: (m: unknown) => void }[] = []) => run("message", { data, ports });
+  /** A list message with its port; resolves with the worker's reply. */
+  const list = async () => {
+    let reply: unknown;
+    await message({ type: LIST_MESSAGE }, [{ postMessage: (m: unknown) => (reply = m) }]);
+    return reply;
+  };
+  return { scope, handlers, order, shown, posts, opened, notifications, push, click, message, list };
 }
 
 const payload = JSON.stringify({ v: 1, kind: "approval", rid: RID, exp: "2026-12-21T09:15:00Z", sid: SID, n: 17, ack: ACK, mid: "M1" });
@@ -162,9 +181,125 @@ describe("the click handler", () => {
   });
 });
 
+const id = (c: string) => c.repeat(32);
+
+describe("the message handler (close-stale)", () => {
+  const shown = [{ kind: "approval", rid: id("1") }, { kind: "approval", rid: id("2") }, { kind: "test" }, { kind: "unreadable" }, { kind: "approval", rid: "not-hex" }];
+
+  it("closes the approval notifications of requests not waiting, and keeps the waiting ones and every other kind", async () => {
+    const f = fakeScope({ notifications: shown });
+    await f.message({ type: CLOSE_STALE_MESSAGE, waiting: [id("1")] });
+    expect(f.notifications.map((n) => n.close.mock.calls.length)).toEqual([0, 1, 0, 0, 0]);
+    await f.message({ type: CLOSE_STALE_MESSAGE, waiting: [] });
+    expect(f.notifications.map((n) => n.close.mock.calls.length)).toEqual([1, 1, 0, 0, 0]);
+  });
+
+  it("ignores, without reading a notification or failing, anything but exactly the message", async () => {
+    const many = Array.from({ length: MAX_WAITING + 1 }, (_, i) => i.toString(16).padStart(32, "0"));
+    const hostile: unknown[] = [
+      null,
+      undefined,
+      "cockpit:close-stale",
+      42,
+      [CLOSE_STALE_MESSAGE, [id("1")]],
+      {},
+      { type: OPEN_MESSAGE, waiting: [] },
+      { type: "cockpit:close-stale ", waiting: [] },
+      { type: CLOSE_STALE_MESSAGE },
+      { type: CLOSE_STALE_MESSAGE, waiting: id("1") },
+      { type: CLOSE_STALE_MESSAGE, waiting: { 0: id("1"), length: 1 } },
+      { type: CLOSE_STALE_MESSAGE, waiting: [], extra: true },
+      { type: CLOSE_STALE_MESSAGE, waiting: [id("1"), 7] },
+      { type: CLOSE_STALE_MESSAGE, waiting: [id("1"), null] },
+      { type: CLOSE_STALE_MESSAGE, waiting: [id("A")] },
+      { type: CLOSE_STALE_MESSAGE, waiting: [id("1") + "0"] },
+      { type: CLOSE_STALE_MESSAGE, waiting: ["x".repeat(100_000)] },
+      { type: CLOSE_STALE_MESSAGE, waiting: [[id("1")]] },
+      { type: CLOSE_STALE_MESSAGE, waiting: many },
+    ];
+    const f = fakeScope({ notifications: shown });
+    for (const data of hostile) await expect(f.message(data), JSON.stringify(data)).resolves.toBeUndefined();
+    expect(f.scope.registration.getNotifications).not.toHaveBeenCalled();
+    expect(f.notifications.every((n) => n.close.mock.calls.length === 0)).toBe(true);
+    // At the bound itself the message is read.
+    await f.message({ type: CLOSE_STALE_MESSAGE, waiting: many.slice(0, MAX_WAITING) });
+    expect(f.scope.registration.getNotifications).toHaveBeenCalledOnce();
+  });
+
+  it("a read that fails ends the handler cleanly and closes nothing", async () => {
+    const f = fakeScope({ notifications: shown, readFails: true });
+    await expect(f.message({ type: CLOSE_STALE_MESSAGE, waiting: [] })).resolves.toBeUndefined();
+    expect(f.notifications.every((n) => n.close.mock.calls.length === 0)).toBe(true);
+  });
+
+  it("the bound is the page's whole pending list: one list call of ApprovalListMaxLimit", () => {
+    expect(MAX_WAITING).toBe(ApprovalListMaxLimit);
+  });
+});
+
+describe("the one queue for every show, read and close", () => {
+  const approval = (rid: string, n: number) => JSON.stringify({ v: 1, kind: "approval", rid, exp: "2026-12-21T09:15:00Z", sid: SID, n, ack: ACK });
+
+  it("a read asked for during a show starts only once the show has settled, and sees it", async () => {
+    let release!: () => void;
+    const f = fakeScope({ hold: new Promise<void>((r) => (release = r)) });
+    const pushed = f.push(approval(RID, 1));
+    const listed = f.list();
+    const closing = f.message({ type: CLOSE_STALE_MESSAGE, waiting: [RID] });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(f.order).toEqual(["show"]);
+    release();
+    await Promise.all([pushed, listed, closing]);
+    // Both reads ran after the show settled: the notification is only listed once its show has finished.
+    expect(f.order.filter((o) => o !== "receipt")).toEqual(["show", "read", "read"]);
+    expect(await listed).toEqual({ type: LIST_MESSAGE, shown: [{ tag: `approval:${RID}`, title: "Cockpit: approval waiting", body: expect.stringContaining("A machine asks") as unknown }] });
+  });
+
+  it("a tap's close waits for a show in progress too", async () => {
+    let release!: () => void;
+    const f = fakeScope({ hold: new Promise<void>((r) => (release = r)) });
+    const pushed = f.push(approval(RID, 1));
+    const c = f.click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(c.notification.close).not.toHaveBeenCalled();
+    release();
+    await Promise.all([pushed, c.done]);
+    expect(c.notification.close).toHaveBeenCalledOnce();
+  });
+
+  it("a show that fails does not hold up what comes after it", async () => {
+    const f = fakeScope({ showFails: true });
+    await expect(f.push(approval(RID, 1))).rejects.toThrow("no permission");
+    expect(await f.list()).toEqual({ type: LIST_MESSAGE, shown: [] });
+  });
+
+  it("a bad message is ignored, reads nothing and does not hold up the next", async () => {
+    const f = fakeScope({ notifications: [{ kind: "test" }] });
+    await f.message({ type: LIST_MESSAGE }); // no port to answer on
+    await f.message({ type: LIST_MESSAGE, extra: 1 }, [{ postMessage: () => undefined }]);
+    await f.message({ type: CLOSE_STALE_MESSAGE, waiting: ["x"] });
+    expect(f.order).toEqual([]);
+    expect(await f.list()).toEqual({ type: LIST_MESSAGE, shown: [{ tag: "", title: "", body: "" }] });
+  });
+
+  it("a read that fails answers shown: null, and the queue goes on", async () => {
+    const f = fakeScope({ readFails: true });
+    expect(await f.list()).toEqual({ type: LIST_MESSAGE, shown: null });
+    await f.push(approval(RID, 1));
+    expect(f.shown).toHaveLength(1);
+  });
+});
+
 describe("the worker's shape", () => {
-  it("listens to install, push and notificationclick only: no fetch handler, so it never sees a page or an API request", () => {
-    expect([...fakeScope().handlers.keys()].sort()).toEqual(["install", "notificationclick", "push"]);
+  it("no page code reads the notifications: only the worker that shows them does (a page's read can lose a fresh one)", () => {
+    const root = join(__dirname, "..");
+    const files = (readdirSync(root, { recursive: true }) as string[]).filter((f) => /\.(ts|tsx|js|mjs)$/.test(f));
+    const readers = files.filter((f) => !relative(root, join(root, f)).replace(/\\/g, "/").startsWith("sw/") && /\bgetNotifications\s*\(/.test(readFileSync(join(root, f), "utf8")));
+    expect(readers).toEqual([]);
+  });
+
+  it("listens to install, push, notificationclick and message only: no fetch handler, so it never sees a page or an API request", () => {
+    expect([...fakeScope().handlers.keys()].sort()).toEqual(["install", "message", "notificationclick", "push"]);
     const src = ["worker.ts", "sw.ts", "logic.ts"].map((f) => readFileSync(join(__dirname, f), "utf8")).join("\n");
     expect(src).not.toMatch(/addEventListener\(\s*["']fetch/);
     // It keeps nothing: no storage of any kind.

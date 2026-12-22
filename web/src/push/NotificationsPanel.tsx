@@ -10,7 +10,7 @@ import { DateTime } from "../components/Time";
 import { getPushDevice, setPushDevice } from "../lib/prefs";
 import { formatDateTime, parseTime } from "../lib/time";
 import { clock } from "../sw/logic";
-import { closeStale, getSubscription, madeWithKey, permission, register, subscribe, subscriptionParts, support, unsubscribe, useRegistration } from "./browser";
+import { getSubscription, madeWithKey, permission, postWaiting, register, subscribe, subscriptionParts, support, unsubscribe, useRegistration } from "./browser";
 import { deviceWords, panelState, panelText, type PanelState } from "./model";
 
 /** "14:02" in the device's own time, or undefined for a value that is not a time. */
@@ -143,7 +143,7 @@ export function NotificationsPanel({ waiting }: { waiting: ReadonlySet<string> |
   }, [reg, keyData, applyStored]);
 
   useEffect(() => {
-    if (reg && waiting) void closeStale(reg, waiting).catch(() => undefined);
+    if (reg && waiting) postWaiting(reg, waiting);
   }, [reg, waiting]);
 
   useEffect(() => {

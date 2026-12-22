@@ -12,7 +12,7 @@ import { exampleApproval } from "../../tests/approvalsFixtures";
 import { AUTH, installFakePush, P256DH, type FakePushOptions } from "../../tests/fakePush";
 import type { PushDevice } from "../api/webpush";
 import type { Approval } from "../generated/cockpitapi";
-import { OPEN_MESSAGE } from "../sw/logic";
+import { CLOSE_STALE_MESSAGE, OPEN_MESSAGE } from "../sw/logic";
 
 const META = metaWith([...(FULL_META.capabilities ?? []), "approvals"]);
 const b64u = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
@@ -357,24 +357,39 @@ describe("turning off and removing", () => {
 });
 
 describe("the notifications the page closes, and the tap", () => {
-  it("closes approval notifications of requests no longer waiting, and keeps the rest", async () => {
+  it("asks the worker to close approval notifications of requests no longer waiting; the worker keeps the rest", async () => {
     const waiting = exampleApproval({ request_id: ID("1") });
     const p = fake({ permission: "granted", shown: [{ kind: "approval", rid: ID("1") }, { kind: "approval", rid: ID("2") }, { kind: "test" }] });
     server({ approvals: [waiting] });
     renderApp("/approvals");
-    await waitFor(() => expect(p.shown[1]!.close).toHaveBeenCalledOnce());
-    expect(p.shown[0]!.close).not.toHaveBeenCalled();
-    expect(p.shown[2]!.close).not.toHaveBeenCalled();
+    await waitFor(() => expect(p.posted).toEqual([{ type: CLOSE_STALE_MESSAGE, waiting: [ID("1")] }]));
+    await p.workerDone();
+    expect(p.shown.map((n) => n.close.mock.calls.length)).toEqual([0, 1, 0]);
+    // The page never reads the notifications: the worker that shows them does.
+    expect(p.registration.getNotifications).not.toHaveBeenCalled();
   });
 
-  it("a pending list that could not be read closes no notification", async () => {
+  it("a pending list that could not be read posts nothing, and closes no notification", async () => {
     const p = fake({ permission: "granted", shown: [{ kind: "approval", rid: ID("1") }, { kind: "approval", rid: ID("2") }] });
     const { net } = server({ approvalsFail: true });
     renderApp("/approvals");
     await showsState("off");
     await waitFor(() => expect(net.calls.some((c) => c.url.startsWith("/v1/approvals?") && c.url.includes("state=pending"))).toBe(true));
     await new Promise((r) => setTimeout(r, 300));
+    expect(p.posted).toEqual([]);
     expect(p.shown.map((n) => n.close.mock.calls.length)).toEqual([0, 0]);
+  });
+
+  it.each(["old", "none"] as const)("with an %s worker (an older one, during an update, lacks the message): nothing is closed and nothing fails", async (worker) => {
+    const p = fake({ permission: "granted", worker, shown: [{ kind: "approval", rid: ID("2") }] });
+    server({ approvals: [exampleApproval({ request_id: ID("1") })] });
+    renderApp("/approvals");
+    await showsState("off");
+    if (worker === "old") await waitFor(() => expect(p.posted).toEqual([{ type: CLOSE_STALE_MESSAGE, waiting: [ID("1")] }]));
+    else expect(p.registration.active).toBeNull();
+    await p.workerDone();
+    expect(p.shown[0]!.close).not.toHaveBeenCalled();
+    expect(p.registration.getNotifications).not.toHaveBeenCalled();
   });
 
   it("the worker's message brings up the Approvals view, and nothing else does", async () => {
