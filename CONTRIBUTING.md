@@ -13,6 +13,7 @@ Thanks for helping. Small, focused pull requests are easiest to review.
 ```sh
 make build        # the web UI, then the binary with the UI embedded (./ops-cockpit)
 make build-go     # the binary only, with whatever UI is already built (no Node.js)
+make check-fast   # while working: gofmt check, go vet, Go tests with -short and no -race, the UI's unit tests
 make check        # gofmt and go mod tidy checks, go vet, Go tests with -race
 make check-all    # check, plus the UI's type check, lint and tests, a UI build, and the Go tests against it
 make e2e          # the browser tests against the real binary
@@ -21,7 +22,7 @@ sh scripts/conformance.sh   # the ops-kit conformance suite against a freshly bu
 
 `make e2e` needs the browsers once: `cd web && npx playwright install chromium webkit`. Some browser tests build `opskit` at the version `go.mod` pins with `go install`, so they need network access.
 
-Every pull request must pass `make check-all`. CI also runs the conformance suite, the browser tests, `govulncheck`, and the checks on macOS and Windows when the pull request has the `cross-os` label.
+Every pull request must pass `make check-all`; run it once before pushing. Locally the Go tests use go test's cache; CI runs them all every time (`-count=1`). CI also runs the conformance suite, the browser tests, `govulncheck`, and the checks on Windows when the pull request has the `cross-os` label; the checks on macOS run on `main` and when the workflow is started by hand. The browser tests are skipped only for a pull request whose every changed file is documentation (`*.md`, `docs/`, `LICENSE*`) or a Go test file (`*_test.go`); they always run on `main` (`scripts/browser-tests-needed.sh` decides).
 
 ## Rules that the checks enforce
 

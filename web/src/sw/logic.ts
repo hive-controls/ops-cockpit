@@ -132,3 +132,57 @@ export function approvalIdOf(data: unknown): string | undefined {
   const d = data as { kind?: unknown; rid?: unknown };
   return d.kind === "approval" && typeof d.rid === "string" && HEX32.test(d.rid) ? d.rid : undefined;
 }
+
+/**
+ * What the page posts to the worker, with the request ids its pending list holds: the worker then closes every approval
+ * notification whose request is not among them (no closing push exists: design section 2). The page never reads the
+ * notifications itself: in Chromium a page's read that overlaps a fresh show can lose that notification for good.
+ */
+export const CLOSE_STALE_MESSAGE = "cockpit:close-stale";
+
+/**
+ * What a page posts, with a MessagePort, to learn what the worker has shown: the reply on that port is
+ * `{ type: LIST_MESSAGE, shown }`, the tag, title and body of each (what a page of this origin could read itself), or
+ * `shown: null` when they could not be read.
+ */
+export const LIST_MESSAGE = "cockpit:list-notifications";
+
+/** A list message: exactly `{ type: LIST_MESSAGE }`. */
+export function isListMessage(data: unknown): boolean {
+  return !!data && typeof data === "object" && !Array.isArray(data) && Object.keys(data).length === 1 && (data as { type?: unknown }).type === LIST_MESSAGE;
+}
+
+/** The most ids one message may carry: the page's pending list is one page of at most ApprovalListMaxLimit (a test pins it). */
+export const MAX_WAITING = 100;
+
+/**
+ * Reads a close-stale message, which any page of this origin could have sent: exactly `{ type, waiting }`, the known
+ * type, and an array of at most MAX_WAITING request ids of the server's form. Anything else is undefined (ignored).
+ */
+export function waitingOf(data: unknown): ReadonlySet<string> | undefined {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return undefined;
+  const keys = Object.keys(data);
+  if (keys.length !== 2 || !keys.includes("type") || !keys.includes("waiting")) return undefined;
+  const { type, waiting } = data as { type: unknown; waiting: unknown };
+  if (type !== CLOSE_STALE_MESSAGE || !Array.isArray(waiting) || waiting.length > MAX_WAITING) return undefined;
+  const ids = new Set<string>();
+  for (let i = 0; i < waiting.length; i++) {
+    const id: unknown = waiting[i];
+    if (typeof id !== "string" || !HEX32.test(id)) return undefined;
+    ids.add(id);
+  }
+  return ids;
+}
+
+/** Closes every approval notification whose request is not waiting, and keeps every other notification. */
+export function closeStale(shown: readonly { readonly data: unknown; close(): void }[], waiting: ReadonlySet<string>): number {
+  let closed = 0;
+  for (const n of shown) {
+    const rid = approvalIdOf(n.data);
+    if (rid !== undefined && !waiting.has(rid)) {
+      n.close();
+      closed++;
+    }
+  }
+  return closed;
+}

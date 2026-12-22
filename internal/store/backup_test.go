@@ -64,8 +64,8 @@ func count(t *testing.T, db *sql.DB, q string) int {
 // check, and be one snapshot: both tables hold exactly the rows 1..N (a prefix:
 // no gap, no row in one table and not in the other, no torn page), with N at
 // least what had been committed when the backup began (the write-ahead log was
-// read, not only the main file) and at most what had been committed when it
-// ended. No -wal or -shm lies beside it.
+// read, not only the main file) and at most what the writer had begun to commit
+// when it ended. No -wal or -shm lies beside it.
 func TestBackupWhileAWriterIsActive(t *testing.T) {
 	dir := t.TempDir()
 	db := open(t, dir, append(featureSets(), pairSets()...))
@@ -89,8 +89,14 @@ func TestBackupWhileAWriterIsActive(t *testing.T) {
 	}
 	insert(1, 3000) // enough that a copy takes a moment
 
-	var committed atomic.Int64
+	// committed is the last n whose Commit returned: a copy holds at least that.
+	// begun is the last n the writer has begun to commit: a transaction is seen
+	// by a backup as soon as its commit lands in the write-ahead log, before
+	// Commit returns, so a copy can hold one pair more than committed, never
+	// more than begun.
+	var committed, begun atomic.Int64
 	committed.Store(3000)
+	begun.Store(3000)
 	stop, stopped := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(stopped)
@@ -111,6 +117,7 @@ func TestBackupWhileAWriterIsActive(t *testing.T) {
 					return
 				}
 			}
+			begun.Store(int64(n))
 			if err := tx.Commit(); err != nil {
 				t.Error(err)
 				return
@@ -126,7 +133,7 @@ func TestBackupWhileAWriterIsActive(t *testing.T) {
 		dest := filepath.Join(out, "backup-"+string(rune('a'+i))+".db")
 		before := committed.Load()
 		v, err := Backup(context.Background(), dir, dest)
-		after := committed.Load()
+		after := begun.Load()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -143,7 +150,7 @@ func TestBackupWhileAWriterIsActive(t *testing.T) {
 			t.Fatalf("copy %d is not a prefix: pair_a has %d rows up to %d, pair_b %d rows up to %d", i, a, maxA, b, maxB)
 		}
 		if int64(a) < before || int64(a) > after {
-			t.Fatalf("copy %d holds %d pairs; %d were committed when it began and %d when it ended", i, a, before, after)
+			t.Fatalf("copy %d holds %d pairs; %d were committed when it began and %d begun when it ended", i, a, before, after)
 		}
 		for _, side := range []string{"-wal", "-shm", "-journal"} {
 			if _, err := os.Stat(dest + side); err == nil {

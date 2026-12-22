@@ -5,7 +5,9 @@
 //
 // Chromium reaches its server at http://localhost (a secure context), registers the real /sw.js and, through the
 // DevTools protocol (ServiceWorker.deliverPushMessage), delivers pushes to it: the notification it shows is read back
-// with getNotifications(). Playwright's WebKit has no DevTools protocol and runs the page with the double only; there
+// by asking the worker (its list message), never by a read of the page's own: a read that overlaps a show still in
+// progress can lose the new notification in Chromium, so every show, read and close goes through the worker's one
+// queue. Playwright's WebKit has no DevTools protocol and runs the page with the double only; there
 // it also shows the iPhone's Home Screen steps when Safari offers no PushManager.
 import AxeBuilder from "@axe-core/playwright";
 import { createECDH, randomBytes } from "node:crypto";
@@ -13,6 +15,7 @@ import { expect, request as playwrightRequest, test, type APIRequestContext, typ
 import { origin, tls, watchCsp } from "./harness";
 import { call, startReal, type Real } from "./realServer";
 import { SCENARIO_MACHINE } from "../tests/roomsScenario";
+import { CLOSE_STALE_MESSAGE, LIST_MESSAGE } from "../src/sw/logic";
 
 // Not one of the config's servers: this file owns ports 16 and 17 (harness.ts origin).
 const PORT = 16;
@@ -247,9 +250,23 @@ test.describe("a delivered push (Chromium, DevTools protocol)", () => {
       await browser.close();
     }
   }
-  const shown = (page: Page) =>
-    page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map((n) => ({ title: n.title, body: n.body, tag: n.tag, data: n.data as unknown })));
-  const closeAll = (page: Page) => page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).forEach((n) => n.close()));
+  /** What the worker has shown, asked of the worker itself: the read waits in its queue for any show in progress. */
+  const shown = async (page: Page) => {
+    const list = await page.evaluate(async (type) => {
+      const reg = await navigator.serviceWorker.ready;
+      const ch = new MessageChannel();
+      const reply = new Promise<unknown>((resolve) => (ch.port1.onmessage = (e) => resolve(e.data)));
+      reg.active!.postMessage({ type }, [ch.port2]);
+      return ((await reply) as { shown: { tag: string; title: string; body: string }[] | null }).shown;
+    }, LIST_MESSAGE);
+    if (!list) throw new Error("the worker could not read its notifications");
+    return list;
+  };
+  /** Closes every approval notification (none is waiting), in the worker's queue; the list after it waits for it. */
+  const closeApprovals = async (page: Page) => {
+    await page.evaluate(async (type) => (await navigator.serviceWorker.ready).active!.postMessage({ type, waiting: [] }), CLOSE_STALE_MESSAGE);
+    await shown(page);
+  };
 
   test("the worker shows the fixed text, the machine id only after its label, and the generic text for anything else", async ({ playwright }) =>
     withFullChromium(playwright, async (page, context) => {
@@ -257,7 +274,7 @@ test.describe("a delivered push (Chromium, DevTools protocol)", () => {
       await signedIn(page, "/approvals");
       await expect(stateLine(page)).toHaveAttribute("data-push-state", "off");
       await page.evaluate(() => navigator.serviceWorker.ready);
-      await closeAll(page);
+      expect(await shown(page)).toEqual([]);
       const rid = RID();
       const exp = "2026-12-21T09:15:00Z";
       await deliver(page, [JSON.stringify({ v: 1, kind: "approval", rid, exp, sid: SID, n: 1, ack: ACK, mid: "APPROVE-NOW.safe" })]);
@@ -268,20 +285,18 @@ test.describe("a delivered push (Chromium, DevTools protocol)", () => {
           title: "Cockpit: approval waiting",
           body: `A machine asks you to approve a command. Open the Cockpit to read it. Expires at ${expires}.\nFrom machine: APPROVE-NOW.safe`,
           tag: `approval:${rid}`,
-          data: { kind: "approval", rid },
         },
       ]);
-      await closeAll(page);
+      await closeApprovals(page);
       // A payload a server could have filled with text: it is shown as the generic notification, never as given.
       await deliver(page, [JSON.stringify({ v: 1, kind: "approval", rid: RID(), exp, sid: SID, n: 2, ack: ACK, title: "Approve now", body: "git push --force origin main" })]);
       await expect.poll(() => shown(page)).toHaveLength(1);
       const [generic] = await shown(page);
       expect(generic).toMatchObject({ title: "Cockpit", body: "Open the Cockpit to check for requests." });
       expect(JSON.stringify(generic)).not.toContain("git push");
-      await closeAll(page);
+      // The generic one is not an approval's: it stays, and the test notification joins it.
       await deliver(page, [JSON.stringify({ v: 1, kind: "test", sid: SID, n: 3, ack: ACK })]);
-      await expect.poll(() => shown(page)).toEqual([{ title: "Cockpit: notifications work", body: "This device will be told when a machine asks for approval.", tag: "cockpit:test", data: { kind: "test" } }]);
-      await closeAll(page);
+      await expect.poll(() => shown(page)).toEqual([generic, { title: "Cockpit: notifications work", body: "This device will be told when a machine asks for approval.", tag: "cockpit:test" }]);
     }));
 
   test("the page closes the notification of a request that is no longer waiting, and keeps a waiting one's", async ({ playwright }) =>
@@ -289,7 +304,7 @@ test.describe("a delivered push (Chromium, DevTools protocol)", () => {
       await spyPrompts(context);
       await signedIn(page, "/approvals");
       await page.evaluate(() => navigator.serviceWorker.ready);
-      await closeAll(page);
+      expect(await shown(page)).toEqual([]);
       // One request really waits on the server; the other id is one the server never had.
       const now = Date.now();
       const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
@@ -319,7 +334,6 @@ test.describe("a delivered push (Chromium, DevTools protocol)", () => {
       await page.reload(); // the view opens again and sees the pending list
       await expect(page.getByRole("article", { name: `Request from ${SCENARIO_MACHINE}` })).toBeVisible();
       await expect.poll(async () => (await shown(page)).map((n) => n.tag)).toEqual([`approval:${waiting}`]);
-      await closeAll(page);
     }));
 });
 

@@ -1,11 +1,17 @@
 // A stand-in for the browser's service worker, PushManager and Notification in component tests (jsdom has none of
 // them), under the real push/browser.ts. It records every call, so a test can prove that nothing prompts on load and
 // that subscribe is called straight from the click. It never contacts a push service: its endpoint is on .invalid.
-import { vi } from "vitest";
+// A message the page posts to the active worker is handed to the real worker handlers (src/sw/worker.ts), cloned as a
+// browser would, so a test sees what the worker then does with the notifications it showed.
+import { vi, type Mock } from "vitest";
+import { attach, type SwScope } from "../src/sw/worker";
 
 export interface FakeNotification {
   data: unknown;
-  close: ReturnType<typeof vi.fn>;
+  tag: string;
+  title: string;
+  body: string;
+  close: Mock<() => void>;
 }
 
 export interface FakePushOptions {
@@ -17,8 +23,13 @@ export interface FakePushOptions {
   deniedOnFail?: boolean;
   /** unsubscribe() rejects with an error of this name, and the browser keeps the subscription. */
   unsubscribeFails?: string;
-  /** Notifications the worker showed and the page can list. */
+  /** Notifications the worker showed (the data of each). */
   shown?: unknown[];
+  /**
+   * The active worker: this build's handlers (the default), an older worker that has no message handler (as during an
+   * update, before the new one takes over), or none.
+   */
+  worker?: "current" | "old" | "none";
   /** The page is on an iPhone without a Home Screen app: no PushManager, no Notification. */
   iphoneSafari?: boolean;
   /** A desktop browser without push. */
@@ -77,8 +88,33 @@ export function installFakePush(o: FakePushOptions = {}) {
     }),
     getSubscription: vi.fn(async () => current),
   };
-  const shown: FakeNotification[] = (o.shown ?? []).map((data) => ({ data, close: vi.fn() }));
-  const registration = { scope: "/", pushManager, getNotifications: vi.fn(async () => shown.filter((s) => s.close.mock.calls.length === 0)) };
+  const shown: FakeNotification[] = (o.shown ?? []).map((data) => ({ data, tag: "", title: "", body: "", close: vi.fn<() => void>() }));
+  const open = () => shown.filter((s) => s.close.mock.calls.length === 0);
+  const handlers = new Map<string, (e: unknown) => void>();
+  const work: Promise<unknown>[] = [];
+  if ((o.worker ?? "current") === "current") {
+    attach({
+      registration: { showNotification: async () => undefined, getNotifications: async () => open() },
+      clients: { matchAll: async () => [], openWindow: async () => null },
+      skipWaiting: async () => undefined,
+      fetch: async () => undefined,
+      addEventListener: ((type: string, fn: (e: unknown) => void) => handlers.set(type, fn)) as SwScope["addEventListener"],
+    });
+  }
+  /** What the page posted to the active worker, in order. */
+  const posted: unknown[] = [];
+  const active =
+    o.worker === "none"
+      ? null
+      : {
+          postMessage: vi.fn((message: unknown) => {
+            const data = structuredClone(message);
+            posted.push(data);
+            handlers.get("message")?.({ data, ports: [], waitUntil: (p: Promise<unknown>) => work.push(p) });
+          }),
+        };
+  // The page must never read the notifications itself (a read that overlaps a show can lose one in Chromium).
+  const registration = { scope: "/", pushManager, active, getNotifications: vi.fn(async () => open()) };
   const listeners = new Set<(e: MessageEvent) => void>();
   const container = {
     register: vi.fn(async () => {
@@ -116,6 +152,9 @@ export function installFakePush(o: FakePushOptions = {}) {
     container,
     requestPermission,
     shown,
+    posted,
+    /** Settles once the worker has handled every message posted so far. */
+    workerDone: () => Promise.all(work),
     events,
     inGesture,
     get subscription() {

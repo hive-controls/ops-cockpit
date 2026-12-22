@@ -3,7 +3,7 @@
 // subscribe(), and only the "Turn on notifications" button calls it, as the first thing its click does (design 1.3).
 import { useSyncExternalStore } from "react";
 import { fromBase64url, toBase64url } from "../approvals/bytes";
-import { approvalIdOf, OPEN_MESSAGE } from "../sw/logic";
+import { CLOSE_STALE_MESSAGE, OPEN_MESSAGE } from "../sw/logic";
 
 /** Whether this browser can get notifications here, and if not, whether it is an iPhone or iPad outside a Home Screen app. */
 export type Support = "supported" | "home-screen-needed" | "unsupported";
@@ -114,18 +114,18 @@ export async function existingSubscription(): Promise<PushSubscription | null> {
   return reg ? reg.pushManager.getSubscription() : null;
 }
 
-/** Closes every approval notification whose request is no longer waiting (no closing push exists: design section 2). */
-export async function closeStale(reg: ServiceWorkerRegistration, waiting: ReadonlySet<string>): Promise<number> {
-  const shown = await reg.getNotifications();
-  let closed = 0;
-  for (const n of shown) {
-    const rid = approvalIdOf(n.data);
-    if (rid !== undefined && !waiting.has(rid)) {
-      n.close();
-      closed++;
-    }
+/**
+ * Asks the worker to close every approval notification whose request is no longer waiting (no closing push exists:
+ * design section 2). The page never reads the notifications itself: in Chromium a page's read that overlaps a fresh
+ * show can lose that notification for good, so the worker, which shows them, reads them. With no active worker, or an
+ * older one that does not know the message, nothing happens.
+ */
+export function postWaiting(reg: ServiceWorkerRegistration, waiting: ReadonlySet<string>): void {
+  try {
+    reg.active?.postMessage({ type: CLOSE_STALE_MESSAGE, waiting: [...waiting] });
+  } catch {
+    /* a worker that went away takes no message: the stale notifications stay, as with no worker */
   }
-  return closed;
 }
 
 /** Calls `open` when the worker asks this window to bring up the Approvals view (a tap on a notification). */
