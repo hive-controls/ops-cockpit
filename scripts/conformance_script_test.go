@@ -99,6 +99,9 @@ type runner struct {
 
 func newRunner(t *testing.T) *runner {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("builds the server and runs scripts/conformance.sh against it: not in -short")
+	}
 	for _, tool := range []string{"sh", "od", "curl", "mktemp", "go"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skipf("%s is not available: the script needs a POSIX shell with od, curl and mktemp", tool)
@@ -108,6 +111,7 @@ func newRunner(t *testing.T) *runner {
 	if err != nil {
 		t.Fatal(err)
 	}
+	readInputs(t, root)
 	exe := ""
 	if runtime.GOOS == "windows" {
 		exe = ".exe"
@@ -120,6 +124,45 @@ func newRunner(t *testing.T) *runner {
 		t.Fatalf("building the server: %v\n%s", err, out)
 	}
 	return &runner{t: t, root: root, bin: bin}
+}
+
+// readInputs reads every file of this repository that these tests depend on
+// through a child process: the script, go.mod and go.sum (the pinned kit),
+// and the Go and embedded files the server is built from. go test caches a
+// result against the files the test itself opens, and does not see what
+// sh or go build read, so without this a cached pass would outlive a change
+// to the script or to the server.
+func readInputs(t *testing.T, root string) {
+	t.Helper()
+	files := []string{
+		filepath.Join(root, "scripts", "conformance.sh"),
+		filepath.Join(root, "go.mod"),
+		filepath.Join(root, "go.sum"),
+	}
+	list := exec.Command("go", "list", "-deps", "-f",
+		`{{if and .Module .Module.Main}}{{.Dir}}|{{join .GoFiles ","}},{{join .IgnoredGoFiles ","}},{{join .EmbedFiles ","}}{{end}}`,
+		"./cmd/ops-cockpit")
+	list.Dir = root
+	out, err := testproc.Output(t, list)
+	if err != nil {
+		t.Fatalf("listing the server's files: %v", err)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		dir, names, ok := strings.Cut(strings.TrimSpace(line), "|")
+		if !ok {
+			continue
+		}
+		for _, n := range strings.Split(names, ",") {
+			if n != "" {
+				files = append(files, filepath.Join(dir, filepath.FromSlash(n)))
+			}
+		}
+	}
+	for _, f := range files {
+		if _, err := os.ReadFile(f); err != nil {
+			t.Fatalf("reading %s: %v", f, err)
+		}
+	}
 }
 
 func freePort(t *testing.T) string {

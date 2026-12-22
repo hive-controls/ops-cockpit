@@ -27,6 +27,9 @@ func sleepWork(d time.Duration) func(context.Context) {
 // holds at most its share of the slots, so a second credential's searches all
 // succeed. Every pair below is two different credentials.
 func TestOneCallerCannotStarveAnother(t *testing.T) {
+	if testing.Short() {
+		t.Skip("one credential cannot take another's search slots, three pairs held for seconds each (about 10 s): not in -short")
+	}
 	for _, c := range []struct{ name, hog, victim string }{
 		{"two static tokens", "read", "admin"},
 		{"two machines", "tokA", "tokB"},

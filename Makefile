@@ -5,7 +5,7 @@ COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 DATE    ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.date=$(DATE)
 
-.PHONY: build build-go ui ui-deps ui-check e2e types types-check test test-race fmt-check tidy-check vet check check-all
+.PHONY: build build-go ui ui-deps ui-check e2e types types-check test test-race fmt-check tidy-check vet check check-all check-fast
 
 # build is the real thing: build the web UI, then the Go binary with the UI
 # embedded. It needs Node.js (the version in .node-version).
@@ -43,11 +43,14 @@ types:
 types-check:
 	go test -count=1 -run TestCommittedOutputMatchesContract ./internal/tsgen
 
+# test and test-race use go test's cache: a package whose code, and whose
+# files and environment variables its tests read, are unchanged is not run
+# again. CI passes -count=1 and runs everything every time.
 test:
-	go test -count=1 ./...
+	go test ./...
 
 test-race:
-	go test -race -count=1 ./...
+	go test -race ./...
 
 fmt-check:
 	@test -z "$$(gofmt -l .)" || { echo "not formatted; run: gofmt -w ."; gofmt -l .; exit 1; }
@@ -59,8 +62,15 @@ tidy-check:
 vet:
 	go vet ./...
 
-# check is the Go gate; check-all adds the UI's and requires the embedded UI.
+# check-fast is the loop while working: no race detector, the slow tests
+# skipped (-short; each says what it covers), and the UI's unit tests (it
+# needs `make ui-deps` once). check is the Go gate; check-all adds the UI's
+# and requires the embedded UI: run it once before pushing.
+check-fast: fmt-check vet
+	go test -short ./...
+	cd web && npm test
+
 check: fmt-check tidy-check vet test-race
 
 check-all: check ui-check ui
-	COCKPIT_REQUIRE_WEB_UI=1 go test -count=1 ./...
+	COCKPIT_REQUIRE_WEB_UI=1 go test ./...

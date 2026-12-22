@@ -27,10 +27,15 @@ func needTools(t *testing.T) {
 	}
 }
 
+// script is the script's path. The test reads the file itself, so that Go's
+// test cache sees it as an input: the shell that runs it is another process.
 func script(t *testing.T) string {
 	t.Helper()
 	p, err := filepath.Abs("browser-tests-needed.sh")
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(p); err != nil {
 		t.Fatal(err)
 	}
 	return p

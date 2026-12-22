@@ -32,6 +32,9 @@ import (
 // it takes, until every writer is parked or answered before it moves the
 // clock.
 func TestWriteQueueIsFirstComeFirstServedWithinOneBudget(t *testing.T) {
+	if testing.Short() {
+		t.Skip("the write queue's order and its 503 at the budget, over six queues (about 10 s): not in -short")
+	}
 	for _, c := range []struct {
 		name string
 		n    int

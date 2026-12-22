@@ -535,6 +535,9 @@ func waitIn(t testing.TB, e *env, tok, seat string, secs int) []string {
 // turn that was cancelled before the answer is not; with nothing waiting the call is
 // held for the timeout and then empty; a turn queued while it is held ends it at once.
 func TestWaitIsLevelTriggeredAndHeld(t *testing.T) {
+	if testing.Short() {
+		t.Skip("a wait with nothing waiting is held for its timeout, and a queued turn ends it (about 5 s): not in -short")
+	}
 	e := newEnv(t, withWait(2*time.Second, time.Minute))
 	seat := e.seat(cockpitapi.WakeKindPoll)
 	other := e.seat(cockpitapi.WakeKindPoll)

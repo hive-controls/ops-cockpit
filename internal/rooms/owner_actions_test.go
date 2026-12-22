@@ -639,6 +639,9 @@ func TestConfirmRequestTwiceAtOnce(t *testing.T) {
 // TestPauseAgainstAHeldWait: a wait held while the room is paused is not woken by a mention
 // (no turn is queued) and is, once the room is resumed and the seat mentioned again.
 func TestPauseAgainstAHeldWait(t *testing.T) {
+	if testing.Short() {
+		t.Skip("a paused room does not wake a held wait, which is held for its timeout (about 6 s): not in -short")
+	}
 	e := newEnv(t, withWait(5*time.Second, time.Minute))
 	seat := e.seat(cockpitapi.WakeKindPoll)
 	room := e.room(seat)
