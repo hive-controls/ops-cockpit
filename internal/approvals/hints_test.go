@@ -100,7 +100,8 @@ func TestHintsAreRequiredAndCheckedByTheContract(t *testing.T) {
 func TestHintsReadBackAsSentInOrder(t *testing.T) {
 	e := newEnv(t)
 	up := e.upload("m1", 5*time.Minute)
-	up.CredentialIDs = []string{"zw", randB64(t, 64), "AA", "mm-_", randB64(t, 1)}
+	// "_w" is one byte (0xFF), fixed: a random byte could equal "zw" (0xCF) or "AA" (0x00).
+	up.CredentialIDs = []string{"zw", randB64(t, 64), "AA", "mm-_", "_w"}
 	check := func(what string, got cockpitapi.Approval) {
 		t.Helper()
 		if got.RPID != up.RPID || !slices.Equal(got.CredentialIDs, up.CredentialIDs) {
