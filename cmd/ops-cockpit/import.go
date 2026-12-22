@@ -49,7 +49,10 @@ second run of the same file inserts nothing.
 
 Rows are written in batches of at most 500, one transaction each, each sized
 to hold the database's write lock for about a quarter of a second, with a
-short pause after each so a running server's writes go first. The command
+short pause after each so a running server's writes go first. A server write
+waits for a batch only so long: on a slow disk a few may be answered "busy,
+try again" (503 with Retry-After), and a machine sends those again, so
+nothing is lost. The command
 opens the database directly and may run while the server runs (same OS user,
 same data directory; it opens an existing database and never creates one). If
 it stops in the middle, every batch it wrote is whole: run it again to finish.
