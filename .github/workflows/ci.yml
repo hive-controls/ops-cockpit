@@ -164,15 +164,22 @@ jobs:
 
   # The browser tests run beside the job above rather than after it: they need
   # their own UI build and two browsers, and are the longest part of a run.
-  # They are skipped only when the job before says "false": a job skipped by
-  # its own condition reports its check as passed, so such a pull request can
-  # merge. Any other answer, none included (that job failed), runs them.
-  browser:
-    name: Browser tests (Chromium, WebKit)
+  # They run in six jobs (Playwright's --shard: whole test files, split by
+  # count; about 4 minutes of tests each, against 19 in one job). One job,
+  # one worker: the tests in a job share its servers and their data, so they
+  # cannot run beside each other; each job has servers of its own. They are
+  # skipped only when the job before says "false"; any other answer, none
+  # included (that job failed), runs them.
+  browser-shard:
+    name: Browser tests (shard ${{ matrix.shard }} of 6)
     needs: browser-needed
     if: ${{ !cancelled() && needs.browser-needed.outputs.run != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -200,7 +207,7 @@ jobs:
 
       - name: Browser tests (CSP, axe, keyboard, themes, real sign-in) against the real binary
         working-directory: web
-        run: npm run e2e
+        run: npm run e2e -- --shard=${{ matrix.shard }}/6
 
       # A failed run keeps what Playwright wrote for its failed tests (the error-context files: the error, the call log,
       # the page snapshot and the test source; all of it invented test data), so the next intermittent failure leaves
@@ -209,10 +216,32 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: browser-test-results
+          name: browser-test-results-shard-${{ matrix.shard }}
           path: web/test-results
           retention-days: 7
           if-no-files-found: ignore
+
+  # The check the main branch requires, under its old name: passed when every
+  # shard passed, or when all were skipped because the change cannot reach the
+  # browser; failed otherwise (a failed, cancelled or unexplained skip).
+  browser:
+    name: Browser tests (Chromium, WebKit)
+    needs: [browser-needed, browser-shard]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every shard passed
+        env:
+          SHARDS: ${{ needs.browser-shard.result }}
+          NEEDED: ${{ needs.browser-needed.outputs.run }}
+        run: |
+          echo "shards: $SHARDS; browser tests needed: ${NEEDED:-no answer}"
+          case "$SHARDS" in
+          success) exit 0 ;;
+          skipped) [ "$NEEDED" = false ] && echo "skipped: the change cannot reach the browser" && exit 0 ;;
+          esac
+          exit 1
 
   cross-os-test:
     name: Native (${{ matrix.os }})
@@ -222,7 +251,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        # On a pull request the label starts Windows only: GitHub's macOS runners are often not there (the job waits 15
+        # minutes and is cancelled), so macOS runs on pushes to main and in runs started by hand, on any branch.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["windows-latest"]' || '["macos-latest", "windows-latest"]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
