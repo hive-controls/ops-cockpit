@@ -29,7 +29,7 @@ const MECH: Record<string, { glyph: GlyphName; tone: Tone; word: string }> = {
 export function MechanismState({ state, trusted = true }: { state: string; trusted?: boolean }) {
   const m = MECH[state];
   // Reporter-supplied text: format and bidi characters stripped, truncated.
-  if (!m) return <Chip tone="neutral" glyph="info">Unrecognised: {operatorText(state).shown}</Chip>;
+  if (!m) return <Chip tone="neutral" glyph="info">Unrecognized: {operatorText(state).shown}</Chip>;
   // Mechanism state read from stale or unverifiable data is never shown in a state colour.
   return (
     <Chip tone={trusted ? m.tone : "stale"} glyph={m.glyph}>

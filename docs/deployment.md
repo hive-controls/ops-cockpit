@@ -17,7 +17,7 @@ What was tested is said where it matters. Shape A and the token commands were ru
 - **The binary.** A release archive, or `make build` from source; see the [README](../README.md#get-the-binary). A host never needs ops-kit installed: the server only imports its wire contract at build time.
 - **The data directory** holds the database (`ops-cockpit.db`, with `-wal` and `-shm` beside it) and, unless you supply them, two generated keys: `token-pepper` and `session-key`. The default is `<user config dir>/ops-cockpit`. On Unix the server keeps the directory `0700` and its files `0600` at every start. **On Windows it changes no permissions:** keep the data directory under the user profile of the account that runs the server (the default is), never in a shared place such as `C:\ProgramData`, where other local users could read the keys.
 - **Secrets** come from files or environment variables, never from the command line. Each is at least 32 random bytes. Keep the secret files beside the data directory, not inside it, readable by the server's user only.
-- **Every machine needs** the shared read token and its own machine token (see [tokens and secrets](#tokens-and-secrets)). No machine needs the admin token.
+- **Every machine needs** its own machine token (see [tokens and secrets](#tokens-and-secrets)), and the shared read token too, unless it runs opskit v0.4.0 or newer and its reads and writes go to the same address (scheme, host and port): such an `opskit` reads with its machine token when no read token is set. No machine needs the admin token.
 - **Pointing a machine at the server** is two edits in the kit's config, `cockpit_url` and `cockpit.machine_id` in `profile.yaml` and two secret references in `equip.yaml`, as in the [README](../README.md#pair-a-machine). Use the server's public origin as `cockpit_url` (for example `https://cockpit.example.com`).
 
 ## A. One machine, on loopback
@@ -74,9 +74,9 @@ Without TLS or `--behind-tls-proxy`, a non-loopback listen address refuses to st
 
 - **Shape A has no use for it.** On a loopback-only server the phone cannot reach the server, and on the same machine the terminal is the better place to approve. Leave it off.
 - **A passkey needs a name.** The phone's browser makes and uses a passkey only on `https` with a DNS name and a certificate it trusts, or on `localhost`. An IP address cannot hold a passkey, not even over `https`. Shape B can use it with the mesh VPN's name and certificate; shape C with its public name and certificate.
-- **The screens.** With `--approvals` on, the web app shows Approvals in its navigation and serves the enrolment page that `opskit` links to. Off, neither exists.
+- **The screens.** With `--approvals` on, the web app shows Approvals in its navigation and serves the enrollment page that `opskit` links to. Off, neither exists.
 - **An answer acts only where a person set it up.** An `opskit` from v0.3.0 on acts on an answer only on a machine where a person has set phone approval up; on any other machine an answer given on the phone changes nothing. This has not yet been proven end to end with a real phone.
-- **Nothing is deleted.** Every request, with its whole command text, and every enrolment is kept. Read the [phone approval section of SECURITY.md](../SECURITY.md#phone-approval-off-by-default) before you turn it on: every holder of the read token can read the command texts.
+- **Nothing is deleted.** Every request, with its whole command text, and every enrollment is kept. Read the [phone approval section of SECURITY.md](../SECURITY.md#phone-approval-off-by-default) before you turn it on: every holder of the read token can read the command texts.
 
 ## Web push (`--web-push`)
 
@@ -166,7 +166,7 @@ Stop it with `Stop-Process -Id <id>`. A forced stop leaves the database's `-wal`
 
 ## Tokens and secrets
 
-- **The read token** is one shared secret that every machine holds, so one leak means changing it everywhere: write a new file, restart the server, update each machine's secret store. It reads everything the server holds.
+- **The read token** is one shared secret that every machine holds (with opskit v0.4.0 or newer, a machine whose reads and writes go to the same address can go without it), so one leak means changing it everywhere: write a new file, restart the server, update each machine's secret store. It reads everything the server holds.
 - **Machine tokens** are per machine: `ops-cockpit token issue --machine-id <id> --data-dir <dir>` on the server host, as the server's user, prints the token once; pipe it into the machine's secret store. `ops-cockpit token list` shows ids and last use, never a token; `ops-cockpit token revoke <token-id>` takes effect on the next request and ends that token's open event stream within about 25 s. Issue one per machine, and revoke a machine's token when you retire it or it misbehaves.
 - **The shared machine token** (`--machine-token-file`) can act as any machine. Do not use it; issue per-machine tokens.
 - **The admin token** (`--admin-token-file`) is the owner of every room for every owner action except daemon starts, and messages sent with it look like yours. No machine needs it. If you use it at all, keep it off every computer where agents run; use the signed-in browser instead.
@@ -192,7 +192,7 @@ Tested in the test suite: a backup taken while the server writes, and restores i
 
 ## Retention
 
-By default the server keeps everything for ever, and an upgrade deletes nothing. Retention starts only when you give a kind of data an age, in whole days, with the same flag-or-variable pattern as every other setting:
+By default the server keeps everything forever, and an upgrade deletes nothing. Retention starts only when you give a kind of data an age, in whole days, with the same flag-or-variable pattern as every other setting:
 
 | Flag | Variable | Removes |
 |---|---|---|
@@ -200,7 +200,7 @@ By default the server keeps everything for ever, and an upgrade deletes nothing.
 | `--retain-memory-days N` | `OPS_COCKPIT_RETAIN_MEMORY_DAYS` | a memory entry, N days after the server last stored a change to it |
 | `--retain-rooms-days N` | `OPS_COCKPIT_RETAIN_ROOMS_DAYS` | a closed room with everything in it (transcript, asks, pins, reactions, turns, members, invites), N days after it closed |
 
-`0` (the default) keeps that kind for ever. Any other age is at least 7 days and at most 3650; a shorter one is refused at start-up. Seven days is seven times the longest time window in the wire contract (24 hours: a bus lease, an invite, a request, a silent seat), so a machine that is away for a week loses nothing it has not seen.
+`0` (the default) keeps that kind forever. Any other age is at least 7 days and at most 3650; a shorter one is refused at start-up. Seven days is seven times the longest time window in the wire contract (24 hours: a bus lease, an invite, a request, a silent seat), so a machine that is away for a week loses nothing it has not seen.
 
 **Rooms retention departs from the contract.** The wire contract says a closed room keeps its transcript and latest brief. With `--retain-rooms-days` set, a closed room and its transcript are removed after the age: the room then reads as unknown (`404`) and is gone from the list of closed rooms.
 

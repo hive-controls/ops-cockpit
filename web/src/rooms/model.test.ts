@@ -35,7 +35,7 @@ describe("room state", () => {
     expect(roomStateView({ status: "closed" }).kind).toBe("closed");
     expect(roomStateView({}).kind).toBe("not-reported");
     const odd = roomStateView({ state: "sleeping" });
-    expect(odd).toMatchObject({ kind: "unrecognised", word: "Unrecognised state", raw: "sleeping" });
+    expect(odd).toMatchObject({ kind: "unrecognised", word: "Unrecognized state", raw: "sleeping" });
   });
   it("sorts waiting, working, quiet, paused; by name; empty groups left out", () => {
     const g = groupRooms([

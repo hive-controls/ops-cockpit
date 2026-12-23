@@ -85,7 +85,7 @@ function Routes({ meta }: { meta: Meta }) {
       {approvals ? (
         <Route path="/approvals/enrol/:id">
           {(p) => (
-            <Suspense fallback={<LoadingState what="the enrolment page" />}>
+            <Suspense fallback={<LoadingState what="the enrollment page" />}>
               <EnrolView id={decodeURIComponent(p.id)} />
             </Suspense>
           )}

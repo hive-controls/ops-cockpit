@@ -89,7 +89,7 @@ describe("the room list (CR-2)", () => {
     setup(fake);
     renderApp("/rooms");
     await screen.findByRole("navigation", { name: "Rooms" });
-    expect(screen.getAllByText("Unrecognised state: sleeping").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Unrecognized state: sleeping").length).toBeGreaterThan(0);
   });
 });
 

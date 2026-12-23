@@ -29,9 +29,9 @@ Every pull request must pass `make check-all`; run it once before pushing. Local
 - **Install only with `npm ci --ignore-scripts`.** No dependency may run an install script. A new runtime dependency of the web UI needs a line in `web/DEPENDENCIES.md`; there are four today.
 - **Generated files stay current.**
   - `web/src/generated/cockpitapi.ts` comes from the pinned contract: run `make types` after changing the ops-kit version in `go.mod`.
-  - `THIRD_PARTY_NOTICES` lists the licences of the Go modules in the binary and of the npm packages in the UI bundle. The UI build writes the bundled packages to `web/bundled-packages.json`. After a dependency change, run `npm ci --ignore-scripts` and `npm run build` in `web/`, then `go run ./internal/noticegen -o THIRD_PARTY_NOTICES`, and commit all three. `go test ./internal/noticegen` fails when they are out of date.
+  - `THIRD_PARTY_NOTICES` lists the licenses of the Go modules in the binary and of the npm packages in the UI bundle. The UI build writes the bundled packages to `web/bundled-packages.json`. After a dependency change, run `npm ci --ignore-scripts` and `npm run build` in `web/`, then `go run ./internal/noticegen -o THIRD_PARTY_NOTICES`, and commit all three. `go test ./internal/noticegen` fails when they are out of date.
 - **A lane edits only its own package.** Read [AGENTS.md](AGENTS.md) for the layout, the feature rule and the invariants: CGo-free builds, no secret values in files, no personal data, a tier on every route, honest capability state, and a negative-control test for every security refusal.
-- Add or update tests with the change. Update [docs/](docs/) when behaviour changes. Changes to the wire contract belong in ops-kit's `cockpitapi` first; this repository follows the version `go.mod` pins.
+- Add or update tests with the change. Update [docs/](docs/) when behavior changes. Changes to the wire contract belong in ops-kit's `cockpitapi` first; this repository follows the version `go.mod` pins.
 
 ## The git gate
 

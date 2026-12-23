@@ -320,7 +320,7 @@ export function RoomBody({
           <h1 tabIndex={-1} data-route-heading data-owner-home className="room__name">
             <OperatorText value={name} max={80} />
           </h1>
-          {st.kind === "not-reported" ? <EvidenceChip kind="not-reported">State not reported</EvidenceChip> : <Chip tone={st.tone} glyph={st.glyph}>{st.kind === "unrecognised" ? `Unrecognised state: ${st.raw ?? ""}` : st.word}</Chip>}
+          {st.kind === "not-reported" ? <EvidenceChip kind="not-reported">State not reported</EvidenceChip> : <Chip tone={st.tone} glyph={st.glyph}>{st.kind === "unrecognised" ? `Unrecognized state: ${st.raw ?? ""}` : st.word}</Chip>}
           {invites ? (
             <span className="room__lead" data-testid="room-lead">
               {room.lead ? <>Lead <OperatorText value={`@${room.lead}`} max={40} /></> : "You lead"}

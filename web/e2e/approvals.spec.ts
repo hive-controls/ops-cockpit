@@ -231,7 +231,7 @@ test("enrol: the page registers a passkey and proves it; the stored registration
   await authenticator(page);
   const intent = await enrolment("M1");
   await signedIn(page, `/approvals/enrol/${intent.enrolment_id}`);
-  await expect(page.getByRole("heading", { level: 1, name: "Enrol a passkey for phone approval" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Enroll a passkey for phone approval" })).toBeVisible();
   await expect(page.getByText("workstation-a")).toBeVisible();
   await page.getByRole("button", { name: /Step 1 of 2/ }).click();
   await page.getByRole("button", { name: /Step 2 of 2/ }).click();
@@ -262,7 +262,7 @@ test("enrol: the page registers a passkey and proves it; the stored registration
 
   // Completed: a reload shows a plain page and no prompt.
   await page.reload();
-  await expect(page.getByRole("heading", { level: 1, name: "This enrolment is already completed" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "This link was already used" })).toBeVisible();
   await expect(page.getByRole("button", { name: /Step 1/ })).toHaveCount(0);
 });
 
@@ -278,7 +278,7 @@ async function approveFlow(page: Page, machineId: string) {
   const intent = await enrolment(machineId);
   save("enrolment-as-created.json", { origin: base(), rp_id: intent.rp_id, enrolment: intent });
   await signedIn(page, `/approvals/enrol/${intent.enrolment_id}`);
-  await expect(page.getByRole("heading", { level: 1, name: "Enrol a passkey for phone approval" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Enroll a passkey for phone approval" })).toBeVisible();
   await shot(page, "enrol-before");
   await page.setViewportSize({ width: 1280, height: 900 });
   await shot(page, "enrol-before");
@@ -1002,12 +1002,12 @@ test("an enrolment that is expired by the page's count, or unknown, gets a plain
   const intent = await enrolment("M7", 4);
   await signedIn(page, `/approvals/enrol/${intent.enrolment_id}`);
   await expect(page.getByRole("button", { name: /Step 1 of 2/ })).toBeVisible();
-  await expect(page.getByRole("heading", { level: 1, name: "This enrolment has expired" })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("heading", { level: 1, name: "This link has run out" })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole("button", { name: /Step 1/ })).toHaveCount(0);
   await page.reload();
-  await expect(page.getByRole("heading", { level: 1, name: "This enrolment has expired" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "This link has run out" })).toBeVisible();
   await page.goto(`/approvals/enrol/${hex(16)}`);
-  await expect(page.getByRole("heading", { level: 1, name: "No such enrolment" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "This link is not known here" })).toBeVisible();
 });
 
 test("the enrolment link works as a deep link through sign-in", async ({ browser }) => {
@@ -1018,7 +1018,7 @@ test("the enrolment link works as a deep link through sign-in", async ({ browser
   await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible();
   await page.getByLabel("Login secret").fill(real.loginSecret);
   await page.getByRole("button", { name: "Continue" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Enrol a passkey for phone approval" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Enroll a passkey for phone approval" })).toBeVisible();
   expect(new URL(page.url()).pathname).toBe(`/approvals/enrol/${intent.enrolment_id}`);
   await ctx.close();
 });

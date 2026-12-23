@@ -2,7 +2,7 @@
 
 - **What this is:** ops-cockpit, the optional control plane for machines running `ops-kit`: one Go binary (`./cmd/ops-cockpit`) serving the HTTP API and an embedded single-page app. The kit works fully without it.
 - **Adopters First:** Some adopters are not developers: they run one install and want to manage their setup straight away from something they can see. The web app is that visible UI. A setting a person needs is reachable from a screen, not only from a flag, an environment variable or a server command; the flags and commands stay underneath for operators and scripts. A screen never drops a check that protects against an agent on the machine (a person-only request, the login secret where one is asked for); it makes the check shorter to do.
-- **Architecture source of truth:** ADR-0007 in the `ops-kit` repository, `docs/adr/0007-cockpit-v2-control-plane.md`, with the UI spec at `docs/north-star/cockpit-v2-ui-spec.md` and the review charter at `docs/north-star/review-charter.md`. Changes are reviewed against all three. When this repository and the ADR disagree, fix one of them in the same change. Human docs: `README.md`, `docs/reference.md` (settings, routes, limits, behaviour), `docs/deployment.md`, `docs/rooms-design.md`, `SECURITY.md` (trust model and limits): a change of behaviour updates the one place that states it.
+- **Architecture source of truth:** ADR-0007 in the `ops-kit` repository, `docs/adr/0007-cockpit-v2-control-plane.md`, with the UI spec at `docs/north-star/cockpit-v2-ui-spec.md` and the review charter at `docs/north-star/review-charter.md`. Changes are reviewed against all three. When this repository and the ADR disagree, fix one of them in the same change. Human docs: `README.md`, `docs/reference.md` (settings, routes, limits, behavior), `docs/deployment.md`, `docs/rooms-design.md`, `SECURITY.md` (trust model and limits): a change of behavior updates the one place that states it.
 - **Stack:** Go (version in `go.mod`), standard-library `flag` dispatch, `net/http` `ServeMux` patterns, `modernc.org/sqlite`, `go:embed` for the app. The wire contract is `github.com/hive-controls/ops-kit/cockpitapi` (contract 1.10).
 
 ## Layout
@@ -32,7 +32,7 @@
 - `auth.Optional` — verifies when present: none → anonymous; valid → principal; an invalid explicit credential → 401 (`/v1/meta`). A session cookie that is absent, expired or invalid counts as no credential.
 - `auth.RequireRead` / `RequireMachine` / `RequireAdmin` — none or invalid → 401; too low → 403.
 - `auth.RequireOwner` — the admin tier or a human session (the rooms owner actions).
-- `auth.RequirePerson` — a human session only, on a state-changing method only (so the session profile has checked the Origin); every bearer token, admin included, is 403 (approve, deny, complete an enrolment). It is checked only here.
+- `auth.RequirePerson` — a human session only, on a state-changing method only (so the session profile has checked the Origin); every bearer token, admin included, is 403 (approve, deny, complete an enrollment). It is checked only here.
 
 ## Verifier chain rule
 
@@ -66,8 +66,8 @@ The content-security policy is strict and same-origin: `script-src 'self'`, `sty
 
 ## Known gaps (decided, not in the current scope)
 
-- No write quota per machine. Retention does not cover open rooms' transcripts, ended turns, room requests, approval requests or enrolments (those are never deleted), and the web app cannot show its state (the contract has no field for it).
-- UI: Armoury, architecture (the Approvals screen and enrolment page exist; an `opskit` from v0.3.0 on acts on an answer only where a person set phone approval up, not yet proven end to end with a real phone); the `parity.json` check does not verify CLI verbs against `opskit help` (the kit is not available to this repository's CI).
+- No write quota per machine. Retention does not cover open rooms' transcripts, ended turns, room requests, approval requests or enrollments (those are never deleted), and the web app cannot show its state (the contract has no field for it).
+- UI: Armoury, architecture (the Approvals screen and enrollment page exist; an `opskit` from v0.3.0 on acts on an answer only where a person set phone approval up, not yet proven end to end with a real phone); the `parity.json` check does not verify CLI verbs against `opskit help` (the kit is not available to this repository's CI).
 - TLS certificate reload without restart.
 - `If-None-Match` with a list of ETags (only a single exact ETag revalidates).
 - Per-feature config files (only the sessions lane adds settings, in `internal/config`).
@@ -76,38 +76,4 @@ The content-security policy is strict and same-origin: `script-src 'self'`, `sty
 
 While working, run `make check-fast` (`gofmt` check, `go vet ./...`, `go test -short ./...` without the race detector, and the UI's unit tests). `make check` (`gofmt` and `go mod tidy -diff` checks, `go vet ./...` and `go test -race ./...`) is the Go gate, and `make check-all` adds the UI's checks and build, and the Go tests against it. Locally these use go test's cache; CI passes `-count=1` and never `-short`. A test that depends on a file only a child process reads (`go build`, `sh`) reads that file itself too, so the cache sees it (`readInputs` in `scripts/conformance_script_test.go`). A Go test that takes more than about 5 s skips under `testing.Short()` with a message that says what it covers. Releases are built by `.goreleaser.yaml` (UI first; the tests then require it) on a `v*` tag.
 
-**Testing & CI:** A flaky test is a defect: find its cause and fix it; never answer one with a longer timeout, a retry or a skip. Tests must not depend on which shell is first on PATH, or on chance (no random data in an assertion). Iterate with `make check-fast`; run `make check-all` once before pushing, and group small related changes into one pull request: every push starts a full CI run. The browser tests run in parallel jobs (six shards, gathered by the required check "Browser tests (Chromium, WebKit)") and are skipped for a pull request whose every changed file is documentation or a Go test file (`scripts/browser-tests-needed.sh`). Native Windows tests run on `main` and on a pull request with the `cross-os` label (add it when a change touches OS-specific behaviour: paths, file locks, sockets, services); native macOS tests run on `main` and when the workflow is started by hand.
-
-<!-- opskit:begin -->
-# Evidence and Investigation
-
-- **Read before editing:** Inspect target files, callers, and adjacent tests before modifying code or claiming how a system behaves. Never assert unseen behavior from memory.
-- **No fix-on-fix stacking:** If a fix fails verification once, stop patching symptoms. Re-trace the execution path from its entry point to locate the root cause. Never exceed 3 fix-verify cycles without escalating or resetting approach.
-- **Prove every fix:** Verify changes with tests or reproducible checks that fail without the fix and pass with it. Report only directly observed results and exact scope.
-- **Label certainty explicitly:** Separate `VERIFIED` facts (observed in tool output or read files) from `ASSUMED` or `UNVERIFIED` claims. Never present inferences as verified.
-- **Push back with evidence:** When a premise, constraint, or proposed design conflicts with observed code or runtime behavior, object with concrete file/line or command evidence rather than silently complying.
-- **Greenfield vs. precedent:** On non-trivial architecture, evaluate the clean greenfield design against local repo precedent before choosing; justify deviations explicitly.
-
-# Scope and Communication
-
-- **Surgical edits only:** Change only what the task requires. Do not refactor unrelated code, alter existing comments/docstrings, or add unrequested abstractions.
-- **Clarify before irreversible action:** When requirements are ambiguous, destructive, or have multiple incompatible interpretations, ask concise clarifying questions before executing.
-- **Inventory before proposing:** Search and list existing modules, schemas, CLI commands, and helpers before proposing new files or interfaces so capabilities are reused rather than duplicated.
-- **Keep replies tight:** Write large artifacts, logs, or analysis dumps (>50 lines) to an appropriate file and return a concise summary with file links and exact outcomes.
-- **Independent engineering judgment:** Treat review agents and sub-agents as independent perspectives, never mandates or blocker-only checklists. Evaluate every finding—blockers, simplifications, and test gaps—against architectural cleanliness and extensibility; adopt high-leverage improvements for future savings, skip speculative churn with rationale, and report all findings transparently.
-- **Milestone check-ins:** On multi-module or cross-cutting changes, report verified progress and open risks at natural module boundaries rather than running open-endedly without alignment.
-
-# Safety Boundaries
-
-- **Protected branches & history:** Never commit or push directly to protected branches (`main`, `master`, or repo-configured protected branches), never force-push without `--force-with-lease`, and never rewrite shared history.
-- **Preserve user work:** Never discard, reset, or overwrite uncommitted user changes or untracked files without explicit confirmation.
-- **Zero secret or PII leaks:** Never commit credentials, private keys, personal emails, personal home paths, or private/CGNAT IPv4 addresses. Never write resolved plaintext secret values into harness config files on disk (store secret references such as `env.NAME` or `bws:<id>` only).
-- **Repo isolation:** Never modify files in sibling repositories or outside the authorized workspace without explicit instruction.
-- **Defer gate syntax to hooks:** Do not memorize or pre-announce gate override syntax; let mechanical git-gates and policy hooks emit their exact error and override instructions only when triggered.
-
-# Memory and Context
-
-- **Session orientation:** At session start when no SessionStart hook has injected context, establish repository orientation immediately using `opskit` context tools (or `/orient`) before planning edits.
-- **Record durable knowledge:** Persist cross-session architecture decisions, non-obvious invariants, and verified dead-ends via memory tools with clear provenance and scope rather than leaving them ephemeral in chat.
-- **Human-confirmed promotion:** Never silently mutate canonical documentation with session conclusions. Propose a human-confirmed `/memory promote` step when an insight or decision belongs in permanent project docs.
-<!-- opskit:end -->
+**Testing & CI:** A flaky test is a defect: find its cause and fix it; never answer one with a longer timeout, a retry or a skip. Tests must not depend on which shell is first on PATH, or on chance (no random data in an assertion). Iterate with `make check-fast`; run `make check-all` once before pushing, and group small related changes into one pull request: every push starts a full CI run. The browser tests run in parallel jobs (six shards, gathered by the required check "Browser tests (Chromium, WebKit)") and are skipped for a pull request whose every changed file is documentation or a Go test file (`scripts/browser-tests-needed.sh`). Native Windows tests run on `main` and on a pull request with the `cross-os` label (add it when a change touches OS-specific behavior: paths, file locks, sockets, services); native macOS tests run on `main` and when the workflow is started by hand.

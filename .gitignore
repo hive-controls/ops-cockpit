@@ -25,3 +25,8 @@
 # Generated per machine by `opskit sync` (ops-kit keeps these untracked too)
 /.opskit/kit.lock
 /.agents/hooks.json
+
+# Local ops-kit overrides (as in ops-kit). The override files a sync writes
+# (AGENTS.override.md, CLAUDE.local.md, .agents/rules/opskit.md) are kept out
+# of git by the block opskit sync writes to .git/info/exclude in a public repo.
+.opskit/local-*

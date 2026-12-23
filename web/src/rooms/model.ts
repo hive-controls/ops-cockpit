@@ -104,7 +104,7 @@ export function roomStateView(r: Pick<RoomSummary, "state" | "status">): RoomSta
     [RoomStatusOpen]: "open",
   };
   const kind = byState[raw];
-  if (!kind) return { kind: "unrecognised", word: "Unrecognised state", glyph: "info", tone: "neutral", raw };
+  if (!kind) return { kind: "unrecognised", word: "Unrecognized state", glyph: "info", tone: "neutral", raw };
   return { kind, ...ROOM_STATE[kind] };
 }
 
@@ -192,7 +192,7 @@ export function seatStateView(s: Pick<SeatInfo, "state">): SeatStateView {
     [SeatStateMuted]: "muted",
   };
   const kind = known[s.state];
-  if (!kind) return { kind: "unrecognised", word: "Unrecognised state", glyph: "info", tone: "neutral", meaning: "This app does not know that state.", raw: s.state };
+  if (!kind) return { kind: "unrecognised", word: "Unrecognized state", glyph: "info", tone: "neutral", meaning: "This app does not know that state.", raw: s.state };
   return { kind, ...SEAT_STATE[kind] };
 }
 

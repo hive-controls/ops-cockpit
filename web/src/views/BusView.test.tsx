@@ -71,7 +71,7 @@ describe("the inbox", () => {
     expect(c).toHaveTextContent("Failed");
     expect(c).toHaveTextContent("boom");
     expect(d).toHaveTextContent("Done");
-    expect(e).toHaveTextContent("Unrecognised status"); // BI-5
+    expect(e).toHaveTextContent("Unrecognized status"); // BI-5
     expect(e).toHaveTextContent("mystery<b>");
     expect(e).toHaveTextContent("weird-kind");
     expect(t.querySelector("b")).toBeNull();

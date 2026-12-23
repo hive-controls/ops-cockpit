@@ -159,7 +159,7 @@ function SeatRow({ seat, roomId, closed, paused, lead }: { seat: SeatInfo; roomI
           <OperatorText value={`@${seat.handle}`} max={40} className="seat__handle" />
         )}
         {lead ? <span className="tag">lead</span> : null}
-        {st.kind === "not-reported" ? <EvidenceChip kind="not-reported" title={st.meaning}>State not reported</EvidenceChip> : <Chip tone={st.tone} glyph={st.glyph} title={st.meaning}>{st.kind === "unrecognised" ? `Unrecognised state: ${st.raw ?? ""}` : st.word}</Chip>}
+        {st.kind === "not-reported" ? <EvidenceChip kind="not-reported" title={st.meaning}>State not reported</EvidenceChip> : <Chip tone={st.tone} glyph={st.glyph} title={st.meaning}>{st.kind === "unrecognised" ? `Unrecognized state: ${st.raw ?? ""}` : st.word}</Chip>}
       </div>
       <p className="seat__meta">
         {seat.model ? <OperatorText value={seat.model} max={40} /> : <span className="muted">model not reported</span>}
