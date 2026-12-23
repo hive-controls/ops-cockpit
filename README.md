@@ -111,7 +111,7 @@ ops-cockpit token issue --machine-id workstation --data-dir data > machine-token
 
 In PowerShell, write the file with `| Set-Content -Encoding ascii machine-token` in place of `> machine-token`: Windows PowerShell 5.1's `>` writes UTF-16.
 
-Then point that machine's `opskit` at the server. Its settings folder is `~/.config/ops-kit` on macOS and Linux and `%APPDATA%\ops-kit` on Windows (`OPSKIT_CONFIG_DIR` replaces it). No `opskit` command sets the server yet, so add these keys to `profile.yaml` in that folder, keeping what the file already holds:
+Then point that machine's `opskit` at the server. Its settings folder is `~/.config/ops-kit` on macOS and Linux and `%APPDATA%\ops-kit` on Windows (`OPSKIT_CONFIG_DIR` replaces it). With opskit v0.3.0 or newer, `opskit cockpit connect` writes them for you after checking the server and the tokens (see the kit's README); by hand, add these keys to `profile.yaml` in that folder, keeping what the file already holds:
 
 ```yaml
 cockpit_url: http://127.0.0.1:8740

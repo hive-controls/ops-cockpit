@@ -129,8 +129,9 @@ func (s *service) handleEnrol(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		if n >= cockpitapi.EnrolmentMaxPerHour {
-			ref := refuse(http.StatusTooManyRequests, "this machine reached "+strconv.Itoa(cockpitapi.EnrolmentMaxPerHour)+" enrollments in an hour", "wait the Retry-After seconds, then try again")
-			ref.retryAfter = retryAfter(oldest.Int64, now)
+			wait := retryAfter(oldest.Int64, now)
+			ref := refuse(http.StatusTooManyRequests, "this machine reached "+strconv.Itoa(cockpitapi.EnrolmentMaxPerHour)+" enrollments in an hour", tryAgainIn(wait))
+			ref.retryAfter = wait
 			return ref
 		}
 		until := lifeEnd(in.ExpiresAt, now, cockpitapi.EnrolmentMaxTTLSeconds)
@@ -156,6 +157,17 @@ func (s *service) handleEnrol(w http.ResponseWriter, r *http.Request) {
 	}
 	s.log.Info("approvals: enrollment stored", "enrolment_id", out.EnrolmentID, "machine_id", out.MachineID, "state", out.State)
 	httpapi.WriteJSON(w, http.StatusCreated, out)
+}
+
+// tryAgainIn is the hint of the hourly enrollment limit: opskit prints it at the
+// terminal, where no header is seen, so it says the Retry-After wait itself, in
+// whole minutes rounded up.
+func tryAgainIn(seconds int) string {
+	m := (seconds + 59) / 60
+	if m == 1 {
+		return "try again in 1 minute"
+	}
+	return "try again in " + strconv.Itoa(m) + " minutes"
 }
 
 // findEnrolment loads the path's enrolment, answering 404 or a database
