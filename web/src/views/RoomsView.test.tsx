@@ -983,13 +983,15 @@ describe("long rooms (CR-8)", () => {
     fake.say(DOCS, "alpha", "one more after two thousand", { agoMs: 0 });
     const t1 = performance.now();
     wake(DOCS);
-    await waitFor(() => expect(document.getElementById("seq-2002")).not.toBeNull(), { timeout: 15000 });
+    // The live message by its own text, and as the newest: an element id would name a message already in the page
+    // (#seq-2002 is the 2,000th).
+    const newest = () => Array.from(transcript().querySelectorAll("article.msg")).at(-1)?.textContent ?? "";
+    await waitFor(() => expect(newest(), "the live message is the newest in the transcript").toContain("one more after two thousand"), { timeout: 15000 });
     const liveMs = performance.now() - t1;
     expect(document.getElementById("seq-1")).toBe(first); // the old messages were not rebuilt
-    // jsdom has no layout, so these are generous ceilings: they catch a quadratic redraw, not a slow machine.
-    expect(liveMs).toBeLessThan(1500);
-    expect(loadMs).toBeLessThan(60000);
-    console.info(`2000 messages: loaded in ${Math.round(loadMs)} ms, one live message drawn in ${Math.round(liveMs)} ms (jsdom)`);
+    // The two times are logged, never asserted (the owner's decision for wall-clock speed limits): a loaded runner
+    // makes them large although the view is right. The redraw is held by the seq-1 check above.
+    console.info(`rooms speed (jsdom): loaded 2,000 messages in ${Math.round(loadMs)} ms, one live message drawn in ${Math.round(liveMs)} ms`);
   }, 90000);
 });
 

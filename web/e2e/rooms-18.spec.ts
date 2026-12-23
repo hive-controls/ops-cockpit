@@ -179,13 +179,19 @@ test("a short discussion: 5 and 10 minutes are choices, the control fits a phone
   const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(over, "the dialog overflows sideways").toBeLessThanOrEqual(0);
   await length.selectOption("5");
-  const asked = Date.now();
   await tap(page, dlg.getByRole("button", { name: "Start discussion" }));
   await expect(dlg).toBeHidden();
   await expect(state(page)).toContainText("Discussion until");
-  const until = Date.parse((await detail(room)).room.discussion.until);
-  expect(until - asked, "started for 5 minutes").toBeGreaterThan(4 * 60_000);
-  expect(until - asked).toBeLessThan(5 * 60_000 + 30_000);
+  // The length against the server's own start, never this test's clock: the server stamps the start's system line, the
+  // end and the away limit from one reading of its clock, so the line's time plus 5 minutes is the end exactly.
+  const disc = (await detail(room)).room.discussion as { until: string; away_at?: string };
+  const lines = (await ok(call(real.human, "GET", `/v1/rooms/${room}/messages?since_seq=0&limit=200`), "messages")).messages as { kind?: string; body?: string; at?: string }[];
+  const start = lines.find((m) => m.kind === "system" && m.body?.startsWith("Discussion on until"));
+  expect(start?.at, "the server wrote the discussion's start line, with its time").toBeTruthy();
+  const started = Date.parse(start!.at!);
+  expect(Date.parse(disc.until) - started, "the discussion ends 5 minutes after the server started it").toBe(5 * 60_000);
+  expect(start!.body, "the start line names the same end").toContain(disc.until);
+  expect(Date.parse(disc.away_at ?? "") - started, "the away limit is 15 minutes after the start").toBe(15 * 60_000);
   // At 5 minutes it ends by its time, before the 15 minutes away from the keyboard: the dialog says only the time.
   await tap(page, state(page));
   const details = page.getByRole("dialog", { name: "Discussion on" });
