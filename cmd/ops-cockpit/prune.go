@@ -34,7 +34,7 @@ cannot count ages. prune then says so (and --yes exits 1).
 
 The ages are the server's settings, with the same flags and variables
 (OPS_COCKPIT_RETAIN_BUS_DAYS and so on), so a service's environment file gives
-both the same ages. A kind with no age (0, the default) is kept for ever. An
+both the same ages. A kind with no age (0, the default) is kept forever. An
 age is at least 7 days.
 
   bus     a finished (done or failed) bus message, by when it finished
