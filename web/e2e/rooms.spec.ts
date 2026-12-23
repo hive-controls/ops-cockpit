@@ -227,7 +227,13 @@ test("the room page is readable by keyboard alone: Tab reaches the room list, ev
   }
 });
 
-test("a transcript of 2,000 messages stays responsive in a real browser", async ({ page }) => {
+// The speed numbers of the 2,000-message test are logged, never asserted (the owner's decision): they are wall-clock
+// times, and a loaded CI runner makes them large although the page is right. Each run prints one line and adds it to
+// the test's report as an annotation, with the numbers as a JSON attachment. A number this browser cannot measure (WebKit
+// has no Long Tasks API) is said to be not measured, never shown as 0.
+const ms = (n: number | null, why: string) => (n === null ? `not measured (${why})` : `${Math.round(n)} ms`);
+
+test("a transcript of 2,000 messages loads and takes a live message in a real browser; its speed numbers are logged", async ({ page }) => {
   test.setTimeout(120_000);
   const fake = exampleRooms();
   fake.bulk(DOCS, 2000);
@@ -235,10 +241,12 @@ test("a transcript of 2,000 messages stays responsive in a real browser", async 
   await mockRooms(page, fake);
   await page.goto(`/rooms/${DOCS}`);
   await room("Docs sweep")(page);
-  await page.evaluate(() => {
+  const longTasks = await page.evaluate(() => {
     const w = window as unknown as { __long: number[] };
     w.__long = [];
+    if (!PerformanceObserver.supportedEntryTypes?.includes("longtask")) return false;
     new PerformanceObserver((l) => l.getEntries().forEach((e) => w.__long.push(e.duration))).observe({ type: "longtask", buffered: true });
+    return true;
   });
   const t0 = Date.now();
   while ((await page.locator("article.msg").count()) < 2000) {
@@ -253,9 +261,13 @@ test("a transcript of 2,000 messages stays responsive in a real browser", async 
   fake.say(DOCS, "alpha", "one more after two thousand", { agoMs: 0 });
   const t1 = Date.now();
   await wake(page, DOCS);
-  await page.locator("#seq-2002").waitFor({ timeout: 10_000 });
+  // A correctness wait, bounded only by the test's own time: the test fails if the live message never arrives. It
+  // waits for the message's own text: an element id would name a message already in the page (#seq-2002 is the 2,000th).
+  const liveMessage = page.locator("article.msg", { hasText: "one more after two thousand" });
+  await test.step("the live message arrives in the page", () => liveMessage.waitFor());
   const live = Date.now() - t1;
-  const longest = await page.evaluate(() => Math.max(0, ...(window as unknown as { __long: number[] }).__long));
+  await expect(page.locator("article.msg").last()).toContainText("one more after two thousand"); // and it is the newest
+  const longest = longTasks ? await page.evaluate(() => Math.max(0, ...(window as unknown as { __long: number[] }).__long)) : null;
 
   // Scrolling the whole room top to bottom in steps: the longest frame gap.
   const frames = await page.evaluate(async () => {
@@ -268,12 +280,15 @@ test("a transcript of 2,000 messages stays responsive in a real browser", async 
       gaps.push(now - last);
       last = now;
     }
-    return { count: gaps.length, worst: Math.max(...gaps), mean: gaps.reduce((a, b) => a + b, 0) / gaps.length };
+    return gaps.length ? { count: gaps.length, worst: Math.max(...gaps), mean: gaps.reduce((a, b) => a + b, 0) / gaps.length } : null;
   });
-  console.log(`2000 messages in a real browser: loaded all pages in ${loadAll} ms; one live message in the page after ${live} ms (longest task ${Math.round(longest)} ms); scrolling ${frames.count} steps: worst frame ${Math.round(frames.worst)} ms, mean ${Math.round(frames.mean)} ms`);
-  expect(live).toBeLessThan(1500);
-  expect(longest).toBeLessThan(500);
-  expect(frames.worst).toBeLessThan(500);
+  const browser = test.info().project.name;
+  const line = `rooms speed (${browser}): live message ${ms(live, "")}, longest task ${longest === 0 ? "none over 50 ms" : ms(longest, "no Long Tasks API in this browser")}, worst frame ${ms(frames?.worst ?? null, "no scroll step ran")}`;
+  console.log(line);
+  console.log(`2000 messages in a real browser (${browser}): loaded all pages in ${loadAll} ms; scrolling ${frames?.count ?? 0} steps, mean frame ${ms(frames?.mean ?? null, "no scroll step ran")}`);
+  test.info().annotations.push({ type: "rooms speed", description: line });
+  const numbers = { browser, liveMessageMs: live, longestTaskMs: longest === null ? null : Math.round(longest), worstFrameMs: frames ? Math.round(frames.worst) : null, meanFrameMs: frames ? Math.round(frames.mean) : null, scrollSteps: frames?.count ?? 0, loadAllMs: loadAll };
+  await test.info().attach("rooms-speed.json", { body: JSON.stringify(numbers, null, 2), contentType: "application/json" });
   if (SHOTS) await page.screenshot({ path: join(SHOTS, "room-2000-messages.desktop.light.png") });
 });
 
