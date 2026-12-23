@@ -126,8 +126,8 @@ describe("reporter strings shown as 'Unrecognised: {value}'", () => {
     serve([n]);
     renderApp(`/fleet/machines/${encodeURIComponent(n.machine_id)}`);
     const checks = await screen.findByRole("table", { name: "Checks reported by this machine" });
-    expect(checks.textContent).toMatch(/Unrecognised: badstatus/);
-    expect(checks.textContent).toMatch(/Unrecognised: weirdmech/);
+    expect(checks.textContent).toMatch(/Unrecognized: badstatus/);
+    expect(checks.textContent).toMatch(/Unrecognized: weirdmech/);
     expect(checks.textContent).not.toMatch(/[\u202E\u200B]/);
     expect(checks.textContent).not.toContain("z".repeat(60));
   });

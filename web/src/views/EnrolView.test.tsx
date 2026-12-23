@@ -88,9 +88,9 @@ describe("the enrolment page", () => {
     });
     renderApp(PATH);
     await runCeremony();
-    expect(await screen.findByRole("heading", { name: "Another key was registered for this enrolment" })).toBeInTheDocument();
-    expect(screen.getByText(/Answer no at the terminal/)).toBeInTheDocument();
-    expect(screen.queryByText(/enrolment code/i)).toBeNull();
+    expect(await screen.findByRole("heading", { name: "Another passkey was registered first" })).toBeInTheDocument();
+    expect(screen.getByText(/At the terminal, answer no/)).toBeInTheDocument();
+    expect(screen.queryByText(/enrollment code/i)).toBeNull();
     expect(net.count("POST", `/v1/approval-enrolments/${ID}/complete`)).toBe(1);
   });
 
@@ -107,10 +107,12 @@ describe("the enrolment page", () => {
     });
     renderApp(PATH);
     await runCeremony();
-    expect(await screen.findByRole("heading", { name: "This enrolment has expired" })).toBeInTheDocument();
-    expect(screen.getByText(/The server stored no passkey for this enrolment/)).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "This link has run out" })).toBeInTheDocument();
+    expect(screen.getByText(/The server saved no passkey/)).toBeInTheDocument();
+    expect(screen.getByText(/Go back to the terminal that showed this link\. If it asks you to press Enter for a new link, press Enter/)).toBeInTheDocument();
+    expect(screen.getByText("opskit approvals on")).toBeInTheDocument();
     expect(screen.getByText(/This device now holds the passkey created in step 1/)).toBeInTheDocument();
-    expect(screen.queryByText(/Type this enrolment code/)).toBeNull();
+    expect(screen.queryByText(/Type this enrollment code/)).toBeNull();
     expect(screen.queryByText(/fingerprint/i)).toBeNull();
     expect(net.count("POST", `/v1/approval-enrolments/${ID}/complete`)).toBe(1);
   });
@@ -129,9 +131,9 @@ describe("the enrolment page", () => {
     renderApp(PATH);
     await runCeremony();
     expect(await screen.findByRole("heading", { name: "Could not tell what happened" })).toBeInTheDocument();
-    expect(screen.getByText(/Answer no at the terminal/)).toBeInTheDocument();
-    expect(screen.queryByText(/Another key was registered/)).toBeNull();
-    expect(screen.queryByText(/Type this enrolment code/)).toBeNull();
+    expect(screen.getByText(/At the terminal, answer no/)).toBeInTheDocument();
+    expect(screen.queryByText(/Another passkey was registered/)).toBeNull();
+    expect(screen.queryByText(/Type this enrollment code/)).toBeNull();
   });
 
   it("keeps the code, the fingerprint and the machine id left to right and untranslated on a right-to-left page", async () => {
@@ -169,10 +171,10 @@ describe("the enrolment page", () => {
   });
 
   it.each([
-    ["expired", exampleEnrolment({ state: "expired" }), "This enrolment has expired"],
-    ["completed", exampleEnrolment({ state: "completed" }), "This enrolment is already completed"],
-    ["open but past its time by the page's count", exampleEnrolment({ expires_at: new Date(Date.now() - 1000).toISOString() }), "This enrolment has expired"],
-    ["unknown", null, "No such enrolment"],
+    ["expired", exampleEnrolment({ state: "expired" }), "This link has run out"],
+    ["completed", exampleEnrolment({ state: "completed" }), "This link was already used"],
+    ["open but past its time by the page's count", exampleEnrolment({ expires_at: new Date(Date.now() - 1000).toISOString() }), "This link has run out"],
+    ["unknown", null, "This link is not known here"],
   ])("an enrolment that is %s gets a plain page and no prompt", async (_, e, title) => {
     server(e);
     renderApp(PATH);
@@ -184,7 +186,7 @@ describe("the enrolment page", () => {
   it("a link that is not an enrolment id makes no request", async () => {
     const net = server(exampleEnrolment());
     renderApp("/approvals/enrol/not-an-id");
-    expect(await screen.findByRole("heading", { level: 1, name: "No such enrolment" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "This link is not known here" })).toBeInTheDocument();
     expect(net.calls.filter((c) => c.url.startsWith("/v1/approval-enrolments"))).toEqual([]);
   });
 });

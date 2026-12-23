@@ -37,10 +37,20 @@ function Plain({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
+/** The one way to start again, said the same on every page: the command of opskit v0.4.0, and the older one. */
+function StartAgain({ lead = "To start again" }: { lead?: string }) {
+  return (
+    <p className="muted">
+      {lead}, run <code translate="no">opskit approvals on</code> at the terminal (opskit v0.4.0 or newer; with an older opskit,{" "}
+      <code translate="no">opskit approvals enroll</code>).
+    </p>
+  );
+}
+
 function readFailure(e: unknown): string {
   if (e instanceof NetworkError) return "The server could not be reached.";
   if (e instanceof ApiError) return `The server answered ${e.status}${e.body?.error ? `: ${e.body.error}` : ""}.`;
-  return "The enrolment could not be read.";
+  return "The enrollment could not be read.";
 }
 
 export function EnrolView({ id }: { id: string }) {
@@ -69,18 +79,20 @@ export function EnrolView({ id }: { id: string }) {
   const left = useCountdown(e ? enrolmentEnd(e) : null);
   const timeUp = left !== null && left <= 0;
 
-  if (read.kind === "loading") return <LoadingState what="the enrolment" />;
+  if (read.kind === "loading") return <LoadingState what="the enrollment" />;
   if (read.kind === "unknown") {
     return (
-      <Plain title="No such enrolment">
-        <p>This server holds no enrolment for this link. Check the link the terminal printed, or start again at the terminal.</p>
+      <Plain title="This link is not known here">
+        <p>This server has no enrollment for this link. Go back to the terminal and scan its QR code again, or open the whole link it shows.</p>
+        <StartAgain lead="If it has stopped" />
       </Plain>
     );
   }
   if (read.kind === "failed") {
     return (
-      <Plain title="Could not read the enrolment">
+      <Plain title="Could not read the enrollment">
         <p role="alert">{read.message}</p>
+        <p>Press Retry. If it fails again, check this device's connection to the server.</p>
         <button type="button" className="btn" onClick={() => { setRead({ kind: "loading" }); setAttempt((n) => n + 1); }}>
           Retry
         </button>
@@ -108,7 +120,7 @@ export function EnrolView({ id }: { id: string }) {
         <p>The machine has not trusted this passkey yet. Finish at the terminal where you started:</p>
         <ol className="enrol__steps">
           <li>
-            Type this enrolment code:
+            Type this enrollment code:
             <p className="approval__code enrol__code" dir="ltr" translate="no">
               {step.result.code}
             </p>
@@ -126,12 +138,12 @@ export function EnrolView({ id }: { id: string }) {
   }
   if (step.kind === "taken") {
     return (
-      <Plain title="Another key was registered for this enrolment">
+      <Plain title="Another passkey was registered first">
         {header}
         <p role="alert">
-          Another key was registered for this enrolment before this page finished, so this page shows no code and no fingerprint. Answer no at the terminal, then start a
-          new enrolment there.
+          Another passkey was registered with this link before this page finished, so this page shows no code and no fingerprint. At the terminal, answer no.
         </p>
+        <StartAgain />
       </Plain>
     );
   }
@@ -140,17 +152,19 @@ export function EnrolView({ id }: { id: string }) {
       <Plain title="Could not tell what happened">
         {header}
         <p role="alert">
-          The server refused the completion and could not be read again, so this page cannot tell whether this passkey was stored. It shows no code and no fingerprint.
-          Answer no at the terminal, then start a new enrolment there.
+          The server refused the last step and could not be read again, so this page cannot tell whether your passkey was saved. It shows no code and no fingerprint.
+          At the terminal, answer no.
         </p>
+        <StartAgain />
       </Plain>
     );
   }
   if (en.state === EnrolmentCompleted) {
     return (
-      <Plain title="This enrolment is already completed">
+      <Plain title="This link was already used">
         {header}
-        <p>A passkey was already registered for it. If that was not you, on this device, answer no at the terminal and start again there.</p>
+        <p>A passkey was already registered with this link. If you did not just do that on this device, answer no at the terminal.</p>
+        <StartAgain />
       </Plain>
     );
   }
@@ -158,17 +172,20 @@ export function EnrolView({ id }: { id: string }) {
     // After step 1 this device holds a new passkey that no machine will ever trust; only the server stored nothing.
     const madeKey = step.kind === "registered" || (step.kind === "expired" && step.madeKey);
     return (
-      <Plain title="This enrolment has expired">
+      <Plain title="This link has run out">
         {header}
-        <p>The server stored no passkey for this enrolment. Start a new enrolment at the terminal: opskit approvals enroll.</p>
+        <p>The server saved no passkey: the link works for a few minutes only.</p>
+        <p>Go back to the terminal that showed this link. If it asks you to press Enter for a new link, press Enter and open the new link.</p>
+        <StartAgain lead="If it has stopped" />
         {madeKey ? <p>This device now holds the passkey created in step 1. No machine will use it: you can delete it in this device's passkey settings.</p> : null}
       </Plain>
     );
   }
   if (en.state !== EnrolmentOpen) {
     return (
-      <Plain title="This enrolment cannot be used">
-        <p>The server reports a state this page does not know. Start again at the terminal.</p>
+      <Plain title="This link cannot be used">
+        <p>The server reports a state this page does not know.</p>
+        <StartAgain />
       </Plain>
     );
   }
@@ -225,7 +242,7 @@ export function EnrolView({ id }: { id: string }) {
   return (
     <section className="enrol">
       <h1 tabIndex={-1} data-route-heading>
-        Enrol a passkey for phone approval
+        Enroll a passkey for phone approval
       </h1>
       {header}
       <Countdown left={left} ended="Expired" />
@@ -233,7 +250,7 @@ export function EnrolView({ id }: { id: string }) {
         This registers a passkey on this device for approving this machine's requests. It takes two taps: one to create the passkey, one to confirm it. Then this page
         shows a code to type at the terminal and a fingerprint to compare there.
       </p>
-      <p className="muted">Enrol only right after you checked the server you are using: a server taken over at this moment could register a key of its own.</p>
+      <p className="muted">Enroll only right after you checked the server you are using: a server taken over at this moment could register a key of its own.</p>
       <div className="approval__actions">
         {step.kind === "start" ? (
           <button type="button" className="btn btn--primary" onClick={() => void register()}>

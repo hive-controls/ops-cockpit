@@ -23,7 +23,7 @@ The kit is the only client of the seat and relay routes. Its MCP room tools (`ro
 | `POST /v1/rooms/relay/done` (M) | the daemon, from its spool | the status only: 2xx delivered, 403/404 dropped, 408/429/5xx retried |
 | `GET /v1/rooms?status=closed`, `GET /v1/rooms/{id}` (R) | the daemon's janitor, which copies a closed room's brief into the machine's **local** memory | `brief.summary`, `room.purpose`, `room.name`, `members[].repo` |
 
-Kit behaviour the server must fit:
+Kit behavior the server must fit:
 
 - A seat registers with `wake_kind` `t3` (with the T3 thread id) or `poll`. The daemon runs claimed turns of `t3` seats through an adapter, one at a time per seat, and refuses a claimed `poll` turn as failed.
 - The daemon's turn timeout is 120 s by default; after a restart it reports turns it had running as failed. The client's HTTP timeout is 20 s, so a held wait must answer sooner; `opskit wait` waits 25 s by default.
@@ -34,7 +34,7 @@ Kit behaviour the server must fit:
 
 ## 2. Scope: what rooms does and does not do
 
-| Behaviour | Decision | Reason |
+| Behavior | Decision | Reason |
 |---|---|---|
 | Room tables, a per-room increasing `seq`, idempotent post by client `id` | **Built** | Contract obligations ([ADR-0007](https://github.com/hive-controls/ops-kit/blob/main/docs/adr/0007-cockpit-v2-control-plane.md) Decision 3). |
 | Turn state machine, folded mentions, one running turn per seat, re-check at claim, skipped turns, turn budget reset by the owner | **Built** | The core of rooms. |
@@ -56,7 +56,7 @@ Kit behaviour the server must fit:
 | An audit table, a `rev` hash for polling, message excerpts on wake events | **Not built** | Stream wakes replace polling; a wake path carries no text a person or an agent wrote. |
 | Relay inventory (repos, runtimes, label) on a claim | **Ignored, except repos for starts** | Labels come from `feature.Labels`. Contract 1.7 reads the claim's repos for daemon starts. |
 | Which seats a credential may act as | **The machine** | A seat route acts only on seats bound to the token's `machine_id` (otherwise `403`). |
-| Rendering of `read` | **Structured** | The server returns `messages` and `brief`; the kit formats and sanitises them. |
+| Rendering of `read` | **Structured** | The server returns `messages` and `brief`; the kit formats and sanitizes them. |
 
 ---
 
@@ -247,7 +247,7 @@ Where the contract and the design above left a gap, the code decided as follows.
 - **Lazy rules are stored by the next write.** A running turn of a seat that ran more than 20 minutes expires wherever it is: before a turn of the seat starts (and so before its running turns are counted), the expiry of its running turns in every room is stored and those rooms are published. A queued turn of a seat that has not checked in for 24 hours (a poll seat's `last_checked_at`; for a t3 seat its machine's `last_claim_at`, counted from the later of that and the turn's request) is cancelled with "the seat did not check in for 24 hours", so that a dead session does not keep a turn, a budget slot and a handle forever. This is a server rule, not in the contract; a GET reports it and the next write stores it.
 - **Expiry** reports a running turn that ran more than 20 minutes as `failed` for both seat kinds, as the contract says.
 - **Mentions inside code do nothing:** text in a fenced block or an inline code span is not read for mentions, and a handle ends at a character that cannot continue it: `@bob_x`, `@types/node`, `a@bob.example` and a name of more than 40 characters wake nobody. Mentions in double-backtick spans, `~~~` blocks and indented code still address the seat: a wake too many is cheap, and the web app ports this parser (`web/src/rooms/mentions.ts`, tested with the cases in `internal/rooms/testdata/mentions.json`). The unknown names of a message are noted once in the reply, at most eight and one note for the rest. A mention of a seat that is not a member is said in the reply's `notes` and stored nowhere; a seat that mentions itself starts nothing; a mention in a paused room is recorded with no line.
-- **Text is stored as sent, after one check** (`checkField` in `model.go`, the same for every text field): invalid UTF-8 and every control character except newline and tab are refused (400); a one-line field (a name, `doing`, a seat's own words) refuses newline and tab too; a bidirectional control (U+202A–202E, U+2066–2069, U+200E, U+200F, U+061C) is refused in names, purposes, reasons and notes, and left in the text of a message, a brief and a pin, which the server never sanitises. Rendering safely is the reader's job.
+- **Text is stored as sent, after one check** (`checkField` in `model.go`, the same for every text field): invalid UTF-8 and every control character except newline and tab are refused (400); a one-line field (a name, `doing`, a seat's own words) refuses newline and tab too; a bidirectional control (U+202A–202E, U+2066–2069, U+200E, U+200F, U+061C) is refused in names, purposes, reasons and notes, and left in the text of a message, a brief and a pin, which the server never sanitizes. Rendering safely is the reader's job.
 - **A handle and an alias are one namespace:** an alias equal to another seat's handle is 409, and a takeover with the holder's own alias works. The handles `owner`, `all`, `here` and `you` are reserved.
 - **An alias may not pass for another name** (contract 1.8, `cockpitapi.AliasPassesFor`, applied in `alias.go` on `set_alias` and on every take, a new one too): one that is a reserved name or starts with it and `-` (`owner-helper`) is 400; one that is another seat's handle, or an open invite's, or starts with it and `-` (`claude-2` when `claude` exists) is 409. The rule is applied when the alias is set, never again: a handle made later does not undo it. A change writes one line in each room of the seat that is not closed. A mention of an alias reaches nobody; the reply's note (a seat's post) or a line (the owner's message) names the seat whose alias it is.
 - **`@all` and `@here`** (contract 1.8): in the owner's message they queue a mention turn for every member that has not left, is not muted and has a session, folded into a turn already queued, with no budget, not bounded by the eight mentions, and nothing in a paused room. One line counts the turns and names the members with no session, instead of a line per turn, and the message's mentions are the members it reached. The message's other mentions of members it reached add nothing; its mentions of others make their usual lines. `@all` does not answer asks (only a mention of the asking seat does). In a seat's post they start no turn and add one note; its other mentions work as before.

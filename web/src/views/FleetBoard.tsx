@@ -34,7 +34,7 @@ export function summaryText(s: Summary): string {
   const parts = [`${s.machines} ${s.machines === 1 ? "machine" : "machines"}`];
   if (s.failing) parts.push(`${s.failing} failing`);
   if (s.warning) parts.push(`${s.warning} with warnings`);
-  if (s.unrecognised) parts.push(`${s.unrecognised} with unrecognised status`);
+  if (s.unrecognised) parts.push(`${s.unrecognised} with unrecognized status`);
   if (s.stale) parts.push(`${s.stale} stale`);
   if (s.notReported) parts.push(`${s.notReported} not reported`);
   if (s.updateAvailable) parts.push(`${s.updateAvailable} ${s.updateAvailable === 1 ? "update" : "updates"} available`);

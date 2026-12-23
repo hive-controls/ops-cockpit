@@ -95,7 +95,7 @@ func (s *service) handleEnrol(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case err == nil:
 			if old.in != in {
-				return refuse(http.StatusConflict, "the server holds another enrolment with this enrolment_id", "a new enrolment needs a new enrolment_id")
+				return refuse(http.StatusConflict, "the server holds another enrollment with this enrolment_id", "a new enrollment needs a new enrolment_id")
 			}
 			out = old.wire(now)
 			return nil
@@ -108,7 +108,7 @@ func (s *service) handleEnrol(w http.ResponseWriter, r *http.Request) {
 			WHERE reg_challenge IN (?, ?) OR pop_challenge IN (?, ?) LIMIT 1`,
 			in.RegChallenge, in.PopChallenge, in.RegChallenge, in.PopChallenge).Scan(&one); {
 		case err == nil:
-			return refuse(http.StatusConflict, "another enrolment holds one of these challenges", "a new enrolment needs new challenges")
+			return refuse(http.StatusConflict, "another enrollment holds one of these challenges", "a new enrollment needs new challenges")
 		case !errors.Is(err, sql.ErrNoRows):
 			return err
 		}
@@ -119,7 +119,7 @@ func (s *service) handleEnrol(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		if open >= cockpitapi.EnrolmentMaxOpenPerMachine {
-			return refuse(http.StatusConflict, "this machine already has an open enrolment", "complete it or wait until it expires")
+			return refuse(http.StatusConflict, "this machine already has an open enrollment", "finish it on the phone, or wait until its link runs out (at most "+strconv.Itoa(cockpitapi.EnrolmentMaxTTLSeconds/60)+" minutes), then try again")
 		}
 		// d: stored new enrolments of this machine in the last hour.
 		var n int
@@ -129,8 +129,9 @@ func (s *service) handleEnrol(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		if n >= cockpitapi.EnrolmentMaxPerHour {
-			ref := refuse(http.StatusTooManyRequests, "this machine reached "+strconv.Itoa(cockpitapi.EnrolmentMaxPerHour)+" enrolments in an hour", "retry after the Retry-After seconds")
-			ref.retryAfter = retryAfter(oldest.Int64, now)
+			wait := retryAfter(oldest.Int64, now)
+			ref := refuse(http.StatusTooManyRequests, "this machine reached "+strconv.Itoa(cockpitapi.EnrolmentMaxPerHour)+" enrollments in an hour", tryAgainIn(wait))
+			ref.retryAfter = wait
 			return ref
 		}
 		until := lifeEnd(in.ExpiresAt, now, cockpitapi.EnrolmentMaxTTLSeconds)
@@ -154,8 +155,19 @@ func (s *service) handleEnrol(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteJSON(w, http.StatusOK, out)
 		return
 	}
-	s.log.Info("approvals: enrolment stored", "enrolment_id", out.EnrolmentID, "machine_id", out.MachineID, "state", out.State)
+	s.log.Info("approvals: enrollment stored", "enrolment_id", out.EnrolmentID, "machine_id", out.MachineID, "state", out.State)
 	httpapi.WriteJSON(w, http.StatusCreated, out)
+}
+
+// tryAgainIn is the hint of the hourly enrollment limit: opskit prints it at the
+// terminal, where no header is seen, so it says the Retry-After wait itself, in
+// whole minutes rounded up.
+func tryAgainIn(seconds int) string {
+	m := (seconds + 59) / 60
+	if m == 1 {
+		return "try again in 1 minute"
+	}
+	return "try again in " + strconv.Itoa(m) + " minutes"
 }
 
 // findEnrolment loads the path's enrolment, answering 404 or a database
@@ -167,7 +179,7 @@ func (s *service) findEnrolment(w http.ResponseWriter, r *http.Request) (enrolme
 		writeRefusal(w, notFound())
 		return enrolment{}, false
 	case err != nil:
-		httpapi.WriteDatabaseError(w, s.log, "approvals: read enrolment", err)
+		httpapi.WriteDatabaseError(w, s.log, "approvals: read enrollment", err)
 		return enrolment{}, false
 	}
 	return e, true
@@ -214,7 +226,7 @@ func (s *service) handleComplete(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		if st := e.readState(now); st != cockpitapi.EnrolmentOpen {
-			return refuse(http.StatusConflict, "the enrolment is "+st+", not open", "start a new enrolment at the machine's terminal")
+			return refuse(http.StatusConflict, "the enrollment is "+st+", not open", "start again at the machine's terminal")
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE approvals_enrolments SET state = 'completed', completed_at = ?, completion = ?
 			WHERE enrolment_id = ?`, stamp(now), string(blob), id); err != nil {
@@ -228,6 +240,6 @@ func (s *service) handleComplete(w http.ResponseWriter, r *http.Request) {
 	}) {
 		return
 	}
-	s.log.Info("approvals: enrolment completed by a person", "enrolment_id", id)
+	s.log.Info("approvals: enrollment completed by a person", "enrolment_id", id)
 	httpapi.WriteJSON(w, http.StatusOK, out)
 }

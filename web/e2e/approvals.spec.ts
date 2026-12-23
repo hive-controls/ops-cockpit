@@ -231,7 +231,7 @@ test("enrol: the page registers a passkey and proves it; the stored registration
   await authenticator(page);
   const intent = await enrolment("M1");
   await signedIn(page, `/approvals/enrol/${intent.enrolment_id}`);
-  await expect(page.getByRole("heading", { level: 1, name: "Enrol a passkey for phone approval" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Enroll a passkey for phone approval" })).toBeVisible();
   await expect(page.getByText("workstation-a")).toBeVisible();
   await page.getByRole("button", { name: /Step 1 of 2/ }).click();
   await page.getByRole("button", { name: /Step 2 of 2/ }).click();
@@ -262,7 +262,7 @@ test("enrol: the page registers a passkey and proves it; the stored registration
 
   // Completed: a reload shows a plain page and no prompt.
   await page.reload();
-  await expect(page.getByRole("heading", { level: 1, name: "This enrolment is already completed" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "This link was already used" })).toBeVisible();
   await expect(page.getByRole("button", { name: /Step 1/ })).toHaveCount(0);
 });
 
@@ -278,7 +278,7 @@ async function approveFlow(page: Page, machineId: string) {
   const intent = await enrolment(machineId);
   save("enrolment-as-created.json", { origin: base(), rp_id: intent.rp_id, enrolment: intent });
   await signedIn(page, `/approvals/enrol/${intent.enrolment_id}`);
-  await expect(page.getByRole("heading", { level: 1, name: "Enrol a passkey for phone approval" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Enroll a passkey for phone approval" })).toBeVisible();
   await shot(page, "enrol-before");
   await page.setViewportSize({ width: 1280, height: 900 });
   await shot(page, "enrol-before");
@@ -636,31 +636,64 @@ const endInBand = (page: Page) =>
     return { head: head.height, free: bottom - top, fit: document.querySelector(".shell")?.getAttribute("data-fit") ?? "" };
   });
 
-/** Watches an armed card for `ms`, every frame: frames whose gate is not settled, the buttons' places in the page, the countdown's values. */
-const watchArmed = (card: Locator, ms: number) =>
+/** What a watch of an armed card saw, every frame: frames whose gate is not settled, the buttons' places in the page,
+ * the countdown's texts in order and how often it changed. */
+type Watch = { frames: number; unsettled: string[]; places: string[]; ticks: string[]; updates: number };
+type Watching = Watch & { stop: boolean; done?: (w: Watch) => void };
+
+/** Starts the per-frame watch of an armed card; it runs until stopWatch, with no deadline of its own. */
+const startWatch = (card: Locator) =>
+  card.evaluate((el) => {
+    const w: Watching = { frames: 0, unsettled: [], places: [], ticks: [], updates: 0, stop: false };
+    (window as unknown as { __watch: Watching }).__watch = w;
+    const row = el.querySelector(".approval__actions")!;
+    const frame = () => {
+      w.frames++;
+      const g = row.getAttribute("data-gate") ?? "";
+      if (!g.includes(" settled=true") && w.unsettled.length < 10) w.unsettled.push(`frame ${w.frames}: ${g}`);
+      const r = row.getBoundingClientRect();
+      const place = [r.left + scrollX, r.top + scrollY, r.width, r.height].map((n) => Math.round(n * 100) / 100).join(",");
+      if (!w.places.includes(place)) w.places.push(place);
+      const tick = el.querySelector(".countdown")?.textContent ?? "";
+      if (w.ticks.length > 0 && w.ticks[w.ticks.length - 1] !== tick) w.updates++;
+      if (w.ticks[w.ticks.length - 1] !== tick) w.ticks.push(tick);
+      if (!w.stop) requestAnimationFrame(frame);
+      else w.done?.({ frames: w.frames, unsettled: w.unsettled, places: w.places, ticks: w.ticks, updates: w.updates });
+    };
+    requestAnimationFrame(frame);
+  });
+
+/** Stops the watch after its next frame and returns what it saw. */
+const stopWatch = (card: Locator) =>
   card.evaluate(
-    (el, span) =>
-      new Promise<{ frames: number; unsettled: string[]; places: string[]; ticks: string[] }>((done) => {
-        const row = el.querySelector(".approval__actions")!;
-        const unsettled: string[] = [];
-        const places = new Set<string>();
-        const ticks = new Set<string>();
-        let frames = 0;
-        const until = performance.now() + span;
-        const frame = () => {
-          frames++;
-          const g = row.getAttribute("data-gate") ?? "";
-          if (!g.includes(" settled=true") && unsettled.length < 10) unsettled.push(`frame ${frames}: ${g}`);
-          const r = row.getBoundingClientRect();
-          places.add([r.left + scrollX, r.top + scrollY, r.width, r.height].map((n) => Math.round(n * 100) / 100).join(","));
-          ticks.add(el.querySelector(".countdown")?.textContent ?? "");
-          if (performance.now() < until) requestAnimationFrame(frame);
-          else done({ frames, unsettled, places: [...places], ticks: [...ticks] });
-        };
-        requestAnimationFrame(frame);
+    () =>
+      new Promise<Watch>((done) => {
+        const w = (window as unknown as { __watch: Watching }).__watch;
+        w.done = done;
+        w.stop = true;
       }),
-    ms,
   );
+
+/** Watches an armed card for `ms` of the page's time. */
+async function watchArmed(card: Locator, ms: number): Promise<Watch> {
+  await startWatch(card);
+  await card.evaluate((_, span) => new Promise((r) => setTimeout(r, span)), ms);
+  return stopWatch(card);
+}
+
+/** Watches an armed card until its countdown has changed `updates` times, however long the page takes to change it: a
+ * slow machine only watches longer. The test's own timeout is the only bound, and a countdown that never changes fails
+ * with this message. */
+async function watchArmedThrough(card: Locator, updates: number, label: string): Promise<Watch> {
+  await startWatch(card);
+  await expect
+    .poll(() => card.evaluate(() => (window as unknown as { __watch: Watching }).__watch.updates), {
+      message: `${label}: the countdown changed ${updates} times while the armed card was watched`,
+      timeout: 0,
+    })
+    .toBeGreaterThanOrEqual(updates);
+  return stopWatch(card);
+}
 
 /** The button under a point, and the card it belongs to. */
 const underPoint = (page: Page, x: number, y: number) =>
@@ -807,7 +840,7 @@ test("at 320, 360 and 390 px with the root font at 100, 150 and 200 %, in light 
   }
 });
 
-test("at 320, 360 and 390 px with the root font at 100, 150 and 200 %, an armed card stays armed for five seconds of its countdown: nothing the page updates by itself moves its buttons", async ({ page, context }) => {
+test("at 320, 360 and 390 px with the root font at 100, 150 and 200 %, an armed card stays armed through four changes of its countdown: nothing the page updates by itself moves its buttons", async ({ page, context }) => {
   test.setTimeout(300_000);
   await credentialsDouble(context);
   await clearPending();
@@ -822,9 +855,10 @@ test("at 320, 360 and 390 px with the root font at 100, 150 and 200 %, an armed 
       await expect(card).toBeVisible();
       await endInBand(page);
       await expectApprovable(card, `${label}: armed`);
-      const run = await watchArmed(card, 5000);
-      console.log(`steady ${label}: ${run.frames} frames, ${run.ticks.length} countdown values, ${run.places.length} place(s)`);
-      expect(run.ticks.length, `${label}: the countdown ticked`).toBeGreaterThanOrEqual(4);
+      // The watch spans four changes of the countdown, so "nothing the page updates by itself moves the buttons" is said of
+      // real updates: it ends on them, not on a length of time, so a loaded machine only watches longer.
+      const run = await watchArmedThrough(card, 4, label);
+      console.log(`steady ${label}: ${run.frames} frames, ${run.updates} countdown changes, ${run.places.length} place(s)`);
       expect(run.unsettled, `${label}: frames with the buttons not settled\n${run.unsettled.length ? await gateReport(card) : ""}`).toEqual([]);
       expect(run.places, `${label}: the buttons' place in the page`).toHaveLength(1);
     }
@@ -881,19 +915,18 @@ test("with the shell tight at 320 px / 200 % (the header scrolls away, the nav s
   await endInBand(page);
   await expectApprovable(card, "Approve with the shell tight");
   const fits: string[] = [];
-  const [run] = await Promise.all([
-    watchArmed(card, 3500),
-    (async () => {
-      // Within the hysteresis the fit stays; at 1,600 px it is roomy (the header sticks again), and back at 700 tight.
-      for (const height of [690, 710, 700, 1600, 700]) {
-        await page.setViewportSize({ width: 320, height });
-        await page.waitForTimeout(500);
-        fits.push(`${height}: ${await shell.getAttribute("data-fit")}`);
-      }
-    })(),
-  ]);
+  // The watch spans every resize: it starts before the first and stops after the last fit was read.
+  await startWatch(card);
+  // Within the hysteresis the fit stays; at 1,600 px it is roomy (the header sticks again), and back at 700 tight. Half a
+  // second gives a wrong flip time to show; a fit that must change is waited for, so a slow page cannot fail it.
+  for (const [height, want] of [[690, "tight"], [710, "tight"], [700, "tight"], [1600, "roomy"], [700, "tight"]] as const) {
+    await page.setViewportSize({ width: 320, height });
+    await page.waitForTimeout(500);
+    await expect(shell, `the fit at ${height} px`).toHaveAttribute("data-fit", want);
+    fits.push(`${height}: ${await shell.getAttribute("data-fit")}`);
+  }
+  const run = await stopWatch(card);
   console.log(`tight shell, re-measured: ${fits.join("; ")}; ${run.frames} frames, ${run.places.length} place(s)`);
-  expect(fits).toEqual(["690: tight", "710: tight", "700: tight", "1600: roomy", "700: tight"]);
   expect(run.unsettled, `frames with the buttons not settled\n${run.unsettled.length ? await gateReport(card) : ""}`).toEqual([]);
   expect(run.places, "the buttons' place in the page").toHaveLength(1);
   // The live word cannot grow the header (its width is reserved: shell-fit.spec.ts). A header that does grow (40 px, through
@@ -1002,12 +1035,12 @@ test("an enrolment that is expired by the page's count, or unknown, gets a plain
   const intent = await enrolment("M7", 4);
   await signedIn(page, `/approvals/enrol/${intent.enrolment_id}`);
   await expect(page.getByRole("button", { name: /Step 1 of 2/ })).toBeVisible();
-  await expect(page.getByRole("heading", { level: 1, name: "This enrolment has expired" })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("heading", { level: 1, name: "This link has run out" })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole("button", { name: /Step 1/ })).toHaveCount(0);
   await page.reload();
-  await expect(page.getByRole("heading", { level: 1, name: "This enrolment has expired" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "This link has run out" })).toBeVisible();
   await page.goto(`/approvals/enrol/${hex(16)}`);
-  await expect(page.getByRole("heading", { level: 1, name: "No such enrolment" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "This link is not known here" })).toBeVisible();
 });
 
 test("the enrolment link works as a deep link through sign-in", async ({ browser }) => {
@@ -1018,7 +1051,7 @@ test("the enrolment link works as a deep link through sign-in", async ({ browser
   await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible();
   await page.getByLabel("Login secret").fill(real.loginSecret);
   await page.getByRole("button", { name: "Continue" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Enrol a passkey for phone approval" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Enroll a passkey for phone approval" })).toBeVisible();
   expect(new URL(page.url()).pathname).toBe(`/approvals/enrol/${intent.enrolment_id}`);
   await ctx.close();
 });

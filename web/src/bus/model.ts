@@ -100,7 +100,7 @@ export function statusView(m: Pick<BusEnvelope, "status" | "lease_until">, nowMs
     case "":
       return { kind: "not-reported", word: "Not reported", raw };
     default:
-      return { kind: "unrecognised", word: "Unrecognised status", raw };
+      return { kind: "unrecognised", word: "Unrecognized status", raw };
   }
 }
 

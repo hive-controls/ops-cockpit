@@ -13,7 +13,7 @@ function CountsText({ c }: { c: CheckCounts }) {
   const parts: string[] = [];
   if (c.fail) parts.push(`${c.fail} fail`);
   if (c.warn) parts.push(`${c.warn} warn`);
-  if (c.unrecognised) parts.push(`${c.unrecognised} unrecognised`);
+  if (c.unrecognised) parts.push(`${c.unrecognised} unrecognized`);
   if (c.skip) parts.push(`${c.skip} skipped`);
   return <>{parts.join(" · ") || `${c.pass} pass`}</>;
 }
@@ -50,7 +50,7 @@ export function HealthCell({ node, now }: { node: Node; now: number }) {
           ) : null}
           {h.counts.unrecognised > 0 ? (
             <Chip tone="neutral" glyph="info">
-              {h.counts.unrecognised} unrecognised
+              {h.counts.unrecognised} unrecognized
             </Chip>
           ) : null}
           {h.counts.skip > 0 ? <span className="muted">{h.counts.skip} skipped</span> : null}
@@ -200,7 +200,7 @@ export function StatusWord({ check, trusted = true }: { check: DoctorCheck; trus
     default:
       return (
         <Chip tone="neutral" glyph="info">
-          Unrecognised: {operatorText(check.status).shown}
+          Unrecognized: {operatorText(check.status).shown}
         </Chip>
       );
   }

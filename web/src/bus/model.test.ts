@@ -44,7 +44,7 @@ describe("status (BI-4, BI-5)", () => {
     expect(statusView({ status: "in_progress" }, NOW).kind).toBe("in-progress");
   });
   it("an unknown status is kept verbatim, no status is not reported", () => {
-    expect(statusView({ status: "weird<b>" }, NOW)).toEqual({ kind: "unrecognised", word: "Unrecognised status", raw: "weird<b>" });
+    expect(statusView({ status: "weird<b>" }, NOW)).toEqual({ kind: "unrecognised", word: "Unrecognized status", raw: "weird<b>" });
     expect(statusView({}, NOW).kind).toBe("not-reported");
   });
 });

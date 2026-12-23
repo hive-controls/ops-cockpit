@@ -822,7 +822,7 @@ func BindRetentionFlags(fs *flag.FlagSet, getenv func(string) string) func() (Re
 			}
 			def = n
 		}
-		fs.IntVar(s.days, "retain-"+k+"-days", def, retentionHelp[k]+" (0: keep for ever; else at least "+strconv.Itoa(MinRetentionDays)+")")
+		fs.IntVar(s.days, "retain-"+k+"-days", def, retentionHelp[k]+" (0: keep forever; else at least "+strconv.Itoa(MinRetentionDays)+")")
 		all = append(all, s)
 	}
 	return func() (Retention, error) {
@@ -852,11 +852,11 @@ func checkRetentionDays(kind string, days int) error {
 	case days == 0:
 		return nil
 	case days < 0:
-		return fmt.Errorf("--retain-%s-days %d is negative; use 0 to keep %s for ever", kind, days, kind)
+		return fmt.Errorf("--retain-%s-days %d is negative; use 0 to keep %s forever", kind, days, kind)
 	case days < MinRetentionDays:
-		return fmt.Errorf("--retain-%s-days %d is shorter than the minimum of %d days, which protects a machine that was away for a week; use 0 to keep %s for ever", kind, days, MinRetentionDays, kind)
+		return fmt.Errorf("--retain-%s-days %d is shorter than the minimum of %d days, which protects a machine that was away for a week; use 0 to keep %s forever", kind, days, MinRetentionDays, kind)
 	case days > MaxRetentionDays:
-		return fmt.Errorf("--retain-%s-days %d is longer than %d days; use 0 to keep %s for ever", kind, days, MaxRetentionDays, kind)
+		return fmt.Errorf("--retain-%s-days %d is longer than %d days; use 0 to keep %s forever", kind, days, MaxRetentionDays, kind)
 	}
 	return nil
 }

@@ -31,7 +31,7 @@ export function RoomRow({ room, selected, view }: { room: RoomSummary; selected:
           <OperatorText value={room.name || room.id} max={60} />
         </span>
         <span className="room-row__state">
-          {st.kind === "not-reported" ? <EvidenceChip kind="not-reported">State not reported</EvidenceChip> : <Chip tone={st.tone} glyph={st.glyph}>{st.kind === "unrecognised" ? `Unrecognised state: ${st.raw ?? ""}` : st.word}</Chip>}
+          {st.kind === "not-reported" ? <EvidenceChip kind="not-reported">State not reported</EvidenceChip> : <Chip tone={st.tone} glyph={st.glyph}>{st.kind === "unrecognised" ? `Unrecognized state: ${st.raw ?? ""}` : st.word}</Chip>}
         </span>
         {talk?.on ? (
           <span className="room-row__discussion" data-testid="room-discussion">

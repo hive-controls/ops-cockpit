@@ -118,6 +118,19 @@ func TestEnrolmentIsTheMachinesAndCompletedOnceByAPerson(t *testing.T) {
 	}
 }
 
+// TestTryAgainInRoundsUp: the hint's minutes are the Retry-After seconds rounded
+// up, so the hint never names a wait shorter than the header's.
+func TestTryAgainInRoundsUp(t *testing.T) {
+	for _, c := range []struct {
+		secs int
+		want string
+	}{{1, "try again in 1 minute"}, {60, "try again in 1 minute"}, {61, "try again in 2 minutes"}, {3590, "try again in 60 minutes"}, {3600, "try again in 60 minutes"}} {
+		if got := tryAgainIn(c.secs); got != c.want {
+			t.Errorf("tryAgainIn(%d) = %q, want %q", c.secs, got, c.want)
+		}
+	}
+}
+
 // TestHourlyEnrolmentLimit: the sixth enrolment of one machine in an hour is
 // 429 with the seconds until the oldest is an hour old, and the limit counts
 // per machine.
@@ -132,6 +145,14 @@ func TestHourlyEnrolmentLimit(t *testing.T) {
 	e.want(w, http.StatusTooManyRequests, "a sixth in the hour")
 	if got, want := w.Header().Get("Retry-After"), strconv.Itoa(int(start.Add(time.Hour).Sub(e.clock.Now()).Seconds())); got != want {
 		t.Fatalf("Retry-After %q, want %q", got, want)
+	}
+	// The hint, which a person reads at the terminal, says the same wait in minutes, rounded up.
+	secs, err := strconv.Atoi(w.Header().Get("Retry-After"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := decode[cockpitapi.ErrorBody](t, w).Hint, "try again in "+strconv.Itoa((secs+59)/60)+" minutes"; got != want {
+		t.Fatalf("hint %q, want %q (Retry-After %d s)", got, want, secs)
 	}
 	e.want(e.do("POST", cockpitapi.RouteApprovalEnrolments, tokM2, e.intent("m2", time.Second)), http.StatusCreated, "another machine")
 	e.clock.Advance(time.Hour - 10*time.Second + time.Nanosecond)
